@@ -1,7 +1,25 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */3 * * *'
+permissions:
+  contents: write
 jobs:
+  servers:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git init -q -b data d && cd d
+          curl -fsSL --retry 3 https://www.vpngate.net/api/iphone/ -o servers.csv
+          test $(wc -l < servers.csv) -gt 5
+          git add servers.csv
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm servers
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} data
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v4
@@ -30,7 +48,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 3; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -44,11 +62,16 @@ jobs:
               <path android:fillColor="#FFFFFF" android:pathData="M37,34H47V49H61V34H71V76H61V59H47V76H37Z"/>
           </vector>
           EOF
+          cat > app/src/main/res/drawable/power.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,3V12M7,6.3A8,8 0,1 0,17 6.3"/>
+          </vector>
+          EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <queries><package android:name="de.blinkt.openvpn"/></queries>
-              <application android:label="هیوا وی پی ان" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <application android:label="Hiwa VPN" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -77,8 +100,10 @@ jobs:
 
           public class MainActivity extends Activity {
               IOpenVPNAPIService api;
-              TextView status, country, power;
+              TextView status, location, recent1, recent2;
+              ImageView power;
               Map<String, List<String[]>> servers = new TreeMap<>();
+              SharedPreferences prefs;
               String selected;
               boolean active;
               int attempt = 0;
@@ -86,10 +111,10 @@ jobs:
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
                       runOnUiThread(() -> {
-                          if (state.equals("CONNECTED")) paint(2, "متصل شدید ✓");
-                          else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "قطع است");
-                          else if (state.equals("AUTH_FAILED")) paint(0, "اتصال ناموفق بود");
-                          else paint(1, "در حال اتصال...");
+                          if (state.equals("CONNECTED")) paint(2, "Connected");
+                          else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
+                          else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
+                          else paint(1, "Connecting...");
                       });
                   }
               };
@@ -114,138 +139,242 @@ jobs:
                   return g;
               }
 
-              TextView text(LinearLayout parent, String value, int size, int color, int width, int height, int top) {
+              TextView text(ViewGroup parent, String value, int size, int color) {
                   TextView t = new TextView(this);
                   t.setText(value);
                   t.setTextSize(size);
                   t.setTextColor(color);
                   t.setGravity(Gravity.CENTER);
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
-                  lp.topMargin = dp(top);
+                  parent.addView(t, new LinearLayout.LayoutParams(-1, -2));
+                  return t;
+              }
+
+              LinearLayout.LayoutParams box(int w, int h, int top, int side) {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+                  lp.setMargins(dp(side), dp(top), dp(side), 0);
+                  return lp;
+              }
+
+              LinearLayout column(ViewGroup parent, ViewGroup.LayoutParams lp) {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER_HORIZONTAL);
+                  parent.addView(l, lp);
+                  return l;
+              }
+
+              TextView card(ViewGroup parent, LinearLayout.LayoutParams lp) {
+                  TextView t = new TextView(this);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(16);
+                  t.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  t.setBackground(shape(22, 0xFF17171F, 0xFF101016));
+                  t.setElevation(dp(6));
                   parent.addView(t, lp);
                   return t;
               }
 
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
-                  getWindow().setStatusBarColor(0xFF0B1026);
-                  getWindow().setNavigationBarColor(0xFF1B1446);
-                  LinearLayout l = new LinearLayout(this);
-                  l.setOrientation(LinearLayout.VERTICAL);
-                  l.setGravity(Gravity.CENTER_HORIZONTAL);
-                  l.setPadding(dp(28), dp(40), dp(28), dp(28));
-                  l.setBackground(shape(0, 0xFF0B1026, 0xFF1B1446));
-
-                  text(l, "هیوا وی پی ان", 28, Color.WHITE, -2, -2, 0).setTypeface(null, 1);
-                  text(l, "HIWA VPN", 12, 0xFF7C8DB5, -2, -2, 4).setLetterSpacing(0.4f);
-                  power = text(l, "⏻", 72, Color.WHITE, dp(200), dp(200), 56);
-                  power.setElevation(dp(16));
-                  power.setOnClickListener(v -> toggle());
-                  status = text(l, "", 18, 0xFFC7D2FE, -1, -2, 28);
-                  country = text(l, "🌍  انتخاب کشور  ▾", 18, Color.WHITE, -1, dp(60), 40);
-                  country.setBackground(shape(18, 0xFF232B55, 0xFF2D2466));
-                  country.setOnClickListener(v -> pick());
-                  text(l, "↻  به‌روزرسانی سرورها", 14, 0xFF8EA2FF, -1, dp(48), 14).setOnClickListener(v -> load());
-
+                  prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
+                  getWindow().setStatusBarColor(0xFF0E3B46);
+                  getWindow().setNavigationBarColor(Color.BLACK);
                   ScrollView scroll = new ScrollView(this);
-                  scroll.setFillViewport(true);
-                  scroll.addView(l);
+                  scroll.setBackgroundColor(Color.BLACK);
+                  scroll.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  LinearLayout root = column(scroll, new ViewGroup.LayoutParams(-1, -2));
+
+                  LinearLayout header = column(root, box(-1, dp(230), 0, 0));
+                  GradientDrawable h = shape(0, 0xFF0E3B46, 0xFF1A1250);
+                  h.setCornerRadii(new float[]{0, 0, 0, 0, dp(48), dp(48), dp(48), dp(48)});
+                  header.setBackground(h);
+                  header.setPadding(0, dp(28), 0, 0);
+                  text(header, "Hiwa VPN", 26, Color.WHITE).setTypeface(null, 1);
+                  text(header, "Fast \u2022 Free \u2022 Simple", 13, 0xFF7FE7D6);
+
+                  power = new ImageView(this);
+                  power.setImageResource(R.drawable.power);
+                  power.setPadding(dp(48), dp(48), dp(48), dp(48));
+                  power.setElevation(dp(18));
+                  power.setOnClickListener(v -> toggle());
+                  root.addView(power, box(dp(180), dp(180), -100, 0));
+
+                  status = text(root, "", 22, Color.WHITE);
+                  status.setTypeface(null, 1);
+                  status.setPadding(dp(16), dp(20), dp(16), 0);
+                  location = card(root, box(-1, -2, 28, 24));
+                  location.setOnClickListener(v -> pick());
+                  LinearLayout row = new LinearLayout(this);
+                  root.addView(row, box(-1, -2, 16, 18));
+                  recent1 = recent(row);
+                  recent2 = recent(row);
+                  TextView refresh = text(root, "\u21BB Refresh servers", 15, 0xFF7FE7D6);
+                  refresh.setPadding(0, dp(24), 0, dp(24));
+                  refresh.setOnClickListener(v -> load());
                   setContentView(scroll);
-                  paint(0, "قطع است");
+                  paint(0, "Not connected");
+                  cards();
 
                   Intent i = new Intent("de.blinkt.openvpn.api.IOpenVPNAPIService");
                   i.setPackage("de.blinkt.openvpn");
                   if (!bindService(i, connection, BIND_AUTO_CREATE))
-                      show("اول برنامه OpenVPN for Android را نصب کنید");
+                      show("Install OpenVPN for Android first");
                   load();
+              }
+
+              TextView recent(LinearLayout row) {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+                  lp.setMargins(dp(6), 0, dp(6), 0);
+                  TextView t = card(row, lp);
+                  t.setTextSize(14);
+                  t.setOnClickListener(v -> {
+                      Object name = v.getTag();
+                      if (name != null) choose(name.toString());
+                  });
+                  return t;
+              }
+
+              void cards() {
+                  location.setText("Selected Location\n" + (selected == null ? "\u26A1 Smart Location" : label(selected)) + "   \u25BE");
+                  TextView[] views = {recent1, recent2};
+                  for (int n = 0; n < 2; n++) {
+                      String name = prefs.getString("recent" + n, null);
+                      views[n].setTag(name);
+                      views[n].setText("Recent Location\n" + (name == null ? "-" : label(name)));
+                  }
+              }
+
+              String label(String name) {
+                  String code = prefs.getString("code:" + name, "");
+                  if (!code.matches("[A-Z]{2}")) return "\uD83C\uDF0D " + name;
+                  return new String(Character.toChars(0x1F1E6 + code.charAt(0) - 'A'))
+                       + new String(Character.toChars(0x1F1E6 + code.charAt(1) - 'A')) + " " + name;
+              }
+
+              void choose(String name) {
+                  selected = name;
+                  attempt = 0;
+                  cards();
               }
 
               void paint(int state, String message) {
                   active = state > 0;
-                  int[][] c = {{0xFF4F6BFF, 0xFF8B3DFF}, {0xFFFFB020, 0xFFFF6A3D}, {0xFF00D68F, 0xFF00A3C4}};
+                  int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
                   GradientDrawable g = shape(100, c[state][0], c[state][1]);
-                  g.setStroke(dp(10), 0x33FFFFFF);
+                  g.setStroke(dp(6), state == 0 ? 0xFF35E0C8 : 0x55FFFFFF);
                   power.setBackground(g);
                   status.setText(message);
               }
 
               void show(String message) { runOnUiThread(() -> status.setText(message)); }
 
-              String label(String name) {
-                  String code = servers.get(name).get(0)[6];
-                  if (!code.matches("[A-Z]{2}")) return "🌍  " + name;
-                  return new String(Character.toChars(0x1F1E6 + code.charAt(0) - 'A'))
-                       + new String(Character.toChars(0x1F1E6 + code.charAt(1) - 'A')) + "  " + name;
-              }
-
               void pick() {
-                  if (servers.isEmpty()) { show("سرورها هنوز آماده نیستند"); return; }
+                  if (servers.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
                   List<String> names = new ArrayList<>(servers.keySet());
-                  String[] items = new String[names.size()];
-                  for (int i = 0; i < items.length; i++) items[i] = label(names.get(i));
+                  String[] items = new String[names.size() + 1];
+                  items[0] = "\u26A1 Smart Location";
+                  for (int i = 0; i < names.size(); i++)
+                      items[i + 1] = label(names.get(i)) + "  (" + servers.get(names.get(i)).size() + ")";
                   new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                      .setTitle("انتخاب کشور")
-                      .setItems(items, (d, i) -> {
-                          selected = names.get(i);
-                          attempt = 0;
-                          country.setText(items[i] + "  ▾");
-                      }).show();
+                      .setTitle("Choose location")
+                      .setItems(items, (d, i) -> choose(i == 0 ? null : names.get(i - 1)))
+                      .show();
               }
 
               void register() {
                   try { api.registerStatusCallback(callback); }
-                  catch (Exception e) { show("خطا: " + e.getMessage()); }
+                  catch (Exception e) { show("Error: " + e.getMessage()); }
               }
 
               protected void onActivityResult(int code, int result, Intent data) {
-                  if (result != RESULT_OK) show("اجازه داده نشد");
+                  if (result != RESULT_OK) show("Permission denied");
                   else if (code == 1) register();
                   else connect();
               }
 
               void toggle() {
                   if (!active) { connect(); return; }
-                  try { if (api != null) api.disconnect(); paint(0, "قطع است"); }
-                  catch (Exception e) { show("خطا: " + e.getMessage()); }
+                  try { if (api != null) api.disconnect(); paint(0, "Not connected"); }
+                  catch (Exception e) { show("Error: " + e.getMessage()); }
+              }
+
+              Map<String, List<String[]>> parse(String csv) {
+                  Map<String, List<String[]>> found = new TreeMap<>();
+                  for (String line : csv.split("\r?\n")) {
+                      String[] p = line.split(",");
+                      if (line.startsWith("*") || line.startsWith("#") || p.length < 15) continue;
+                      found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
+                  }
+                  return found;
+              }
+
+              String download(String url) throws IOException {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  c.setConnectTimeout(10000);
+                  c.setReadTimeout(30000);
+                  try (InputStream in = c.getInputStream()) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buffer = new byte[8192];
+                      for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                      return out.toString("UTF-8");
+                  }
               }
 
               void load() {
-                  show("در حال دریافت سرورها...");
+                  show("Loading servers...");
                   new Thread(() -> {
+                      String csv = null;
+                      String[] sources = {"https://www.vpngate.net/api/iphone/",
+                          "https://raw.githubusercontent.com/REPO_NAME/data/servers.csv"};
+                      for (String url : sources) {
+                          try {
+                              String text = download(url);
+                              if (!parse(text).isEmpty()) { csv = text; break; }
+                          } catch (Exception ignored) { }
+                      }
+                      File cache = new File(getFilesDir(), "servers.csv");
+                      boolean saved = csv == null;
                       try {
-                          HttpURLConnection c = (HttpURLConnection) new URL("https://www.vpngate.net/api/iphone/").openConnection();
-                          c.setConnectTimeout(15000);
-                          c.setReadTimeout(30000);
-                          Map<String, List<String[]>> found = new TreeMap<>();
-                          try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
-                              String line;
-                              while ((line = r.readLine()) != null) {
-                                  String[] p = line.split(",");
-                                  if (line.startsWith("*") || line.startsWith("#") || p.length < 15) continue;
-                                  found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
-                              }
-                          }
-                          runOnUiThread(() -> {
-                              servers = found;
-                              status.setText(found.isEmpty() ? "سروری پیدا نشد" : active ? "سرورها به‌روز شد" : "آماده اتصال");
-                          });
-                      } catch (Exception e) { show("دریافت سرورها ناموفق بود"); }
+                          if (csv != null) {
+                              try (OutputStream o = new FileOutputStream(cache)) { o.write(csv.getBytes("UTF-8")); }
+                          } else try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
+                      byte[] data = new byte[(int) cache.length()];
+                      in.readFully(data);
+                      csv = new String(data, "UTF-8");
+                  }
+                      } catch (Exception ignored) { }
+                      Map<String, List<String[]>> found = csv == null ? new TreeMap<>() : parse(csv);
+                      runOnUiThread(() -> {
+                          servers = found;
+                          SharedPreferences.Editor e = prefs.edit();
+                          for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
+                          e.apply();
+                          cards();
+                          if (!active) status.setText(found.isEmpty() ? "Could not load servers"
+                              : saved ? "Using saved servers" : "Not connected");
+                      });
                   }).start();
               }
 
               void connect() {
-                  if (api == null) { show("برنامه OpenVPN آماده نیست"); return; }
-                  if (selected == null || !servers.containsKey(selected)) { pick(); return; }
+                  if (api == null) { show("OpenVPN for Android is not ready"); return; }
+                  List<String[]> list = new ArrayList<>();
+                  if (selected != null && servers.containsKey(selected)) list = servers.get(selected);
+                  else for (List<String[]> l : servers.values()) list.addAll(l);
+                  if (list.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
+                  list.sort((a, b) -> Double.compare(Double.parseDouble(b[2]), Double.parseDouble(a[2])));
                   try {
                       Intent i = api.prepareVPNService();
                       if (i != null) { startActivityForResult(i, 2); return; }
-                      List<String[]> list = servers.get(selected);
                       String[] p = list.get(attempt++ % list.size());
                       String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
                       config += "\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
-                      paint(1, "در حال اتصال...");
+                      if (!p[5].equals(prefs.getString("recent0", null)))
+                          prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
+                      cards();
+                      paint(1, "Connecting...");
                       api.startVPN(config);
-                  } catch (Exception e) { paint(0, "خطا: " + e.getMessage()); }
+                  } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
               protected void onDestroy() {
@@ -255,6 +384,7 @@ jobs:
               }
           }
           EOF
+      - run: sed -i "s#REPO_NAME#$GITHUB_REPOSITORY#" app/src/main/java/my/vpn/MainActivity.java
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with: {name: HiwaVPN, path: app/build/outputs/apk/debug/app-debug.apk}
