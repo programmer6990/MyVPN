@@ -1,0 +1,184 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Create project
+        run: |
+          git clone -q https://github.com/schwabe/ics-openvpn /tmp/ics
+          git -C /tmp/ics checkout -q 406ca60e28a6a927064539c32f97a0b6839f8d3f
+          A=app/src/main/aidl/de/blinkt/openvpn/api
+          J=app/src/main/java/de/blinkt/openvpn/api
+          M=app/src/main/java/my/vpn
+          mkdir -p $A $J $M
+          cp /tmp/ics/main/src/main/aidl/de/blinkt/openvpn/api/{IOpenVPNAPIService,IOpenVPNStatusCallback,APIVpnProfile}.aidl $A/
+          cp /tmp/ics/main/src/main/java/de/blinkt/openvpn/api/APIVpnProfile.java $J/
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'my.vpn'
+              compileSdk 34
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+              buildFeatures { aidl true }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <queries><package android:name="de.blinkt.openvpn"/></queries>
+              <application android:label="My VPN" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > $M/MainActivity.java <<'EOF'
+          package my.vpn;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.os.*;
+          import android.util.Base64;
+          import android.widget.*;
+          import de.blinkt.openvpn.api.*;
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              IOpenVPNAPIService api;
+              Spinner countries;
+              TextView status;
+              Map<String, List<String[]>> servers = new TreeMap<>();
+              int attempt = 0;
+
+              IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
+                  public void newStatus(String uuid, String state, String message, String level) {
+                      show("وضعیت: " + state);
+                  }
+              };
+
+              ServiceConnection connection = new ServiceConnection() {
+                  public void onServiceConnected(ComponentName n, IBinder b) {
+                      api = IOpenVPNAPIService.Stub.asInterface(b);
+                      try {
+                          Intent i = api.prepare(getPackageName());
+                          if (i != null) startActivityForResult(i, 1);
+                          else register();
+                      } catch (Exception e) { show("خطا: " + e.getMessage()); }
+                  }
+                  public void onServiceDisconnected(ComponentName n) { api = null; }
+              };
+
+              protected void onCreate(Bundle s) {
+                  super.onCreate(s);
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setPadding(60, 150, 60, 60);
+                  status = new TextView(this);
+                  status.setTextSize(18);
+                  countries = new Spinner(this);
+                  layout.addView(status);
+                  layout.addView(countries);
+                  button(layout, "اتصال (Connect)", () -> connect());
+                  button(layout, "قطع (Disconnect)", () -> {
+                      try { if (api != null) api.disconnect(); } catch (Exception e) { show("خطا: " + e.getMessage()); }
+                  });
+                  button(layout, "به‌روزرسانی سرورها", () -> load());
+                  setContentView(layout);
+
+                  Intent i = new Intent("de.blinkt.openvpn.api.IOpenVPNAPIService");
+                  i.setPackage("de.blinkt.openvpn");
+                  if (!bindService(i, connection, BIND_AUTO_CREATE))
+                      show("اول برنامه OpenVPN for Android را نصب کنید");
+                  load();
+              }
+
+              void button(LinearLayout l, String text, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setOnClickListener(v -> action.run());
+                  l.addView(b);
+              }
+
+              void show(String text) { runOnUiThread(() -> status.setText(text)); }
+
+              void register() {
+                  try { api.registerStatusCallback(callback); }
+                  catch (Exception e) { show("خطا: " + e.getMessage()); }
+              }
+
+              protected void onActivityResult(int code, int result, Intent data) {
+                  if (result != RESULT_OK) show("اجازه داده نشد");
+                  else if (code == 1) register();
+                  else connect();
+              }
+
+              void load() {
+                  show("در حال دریافت سرورها...");
+                  new Thread(() -> {
+                      try {
+                          HttpURLConnection c = (HttpURLConnection) new URL("https://www.vpngate.net/api/iphone/").openConnection();
+                          c.setConnectTimeout(15000);
+                          c.setReadTimeout(30000);
+                          Map<String, List<String[]>> found = new TreeMap<>();
+                          try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                              String line;
+                              while ((line = r.readLine()) != null) {
+                                  String[] p = line.split(",");
+                                  if (line.startsWith("*") || line.startsWith("#") || p.length < 15) continue;
+                                  found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
+                              }
+                          }
+                          runOnUiThread(() -> {
+                              servers = found;
+                              countries.setAdapter(new ArrayAdapter<>(this,
+                                  android.R.layout.simple_spinner_dropdown_item, new ArrayList<>(found.keySet())));
+                              status.setText(found.isEmpty() ? "سروری پیدا نشد" : "آماده");
+                          });
+                      } catch (Exception e) { show("دریافت سرورها ناموفق بود: " + e.getMessage()); }
+                  }).start();
+              }
+
+              void connect() {
+                  Object country = countries.getSelectedItem();
+                  if (api == null || country == null) { show("OpenVPN یا سرورها آماده نیستند"); return; }
+                  try {
+                      Intent i = api.prepareVPNService();
+                      if (i != null) { startActivityForResult(i, 2); return; }
+                      List<String[]> list = servers.get(country.toString());
+                      String[] p = list.get(attempt++ % list.size());
+                      String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
+                      config += "\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      api.startVPN(config);
+                  } catch (Exception e) { show("خطا: " + e.getMessage()); }
+              }
+
+              protected void onDestroy() {
+                  try { if (api != null) api.unregisterStatusCallback(callback); unbindService(connection); }
+                  catch (Exception ignored) { }
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: MyVPN, path: app/build/outputs/apk/debug/app-debug.apk}
