@@ -35,11 +35,20 @@ jobs:
           }
           EOF
 
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#141A3D" android:pathData="M30,0H78Q108,0 108,30V78Q108,108 78,108H30Q0,108 0,78V30Q0,0 30,0Z"/>
+              <path android:fillColor="#6C5CFF" android:pathData="M54,14L88,27V52C88,74 74,88 54,96C34,88 20,74 20,52V27Z"/>
+              <path android:fillColor="#00D6B4" android:pathData="M54,14L88,27V52C88,74 74,88 54,96Z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M37,34H47V49H61V34H71V76H61V59H47V76H37Z"/>
+          </vector>
+          EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <queries><package android:name="de.blinkt.openvpn"/></queries>
-              <application android:label="My VPN" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <application android:label="هیوا وی پی ان" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -53,10 +62,13 @@ jobs:
           cat > $M/MainActivity.java <<'EOF'
           package my.vpn;
 
-          import android.app.Activity;
+          import android.app.*;
           import android.content.*;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
           import android.os.*;
           import android.util.Base64;
+          import android.view.*;
           import android.widget.*;
           import de.blinkt.openvpn.api.*;
           import java.io.*;
@@ -65,14 +77,20 @@ jobs:
 
           public class MainActivity extends Activity {
               IOpenVPNAPIService api;
-              Spinner countries;
-              TextView status;
+              TextView status, country, power;
               Map<String, List<String[]>> servers = new TreeMap<>();
+              String selected;
+              boolean active;
               int attempt = 0;
 
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
-                      show("وضعیت: " + state);
+                      runOnUiThread(() -> {
+                          if (state.equals("CONNECTED")) paint(2, "متصل شدید ✓");
+                          else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "قطع است");
+                          else if (state.equals("AUTH_FAILED")) paint(0, "اتصال ناموفق بود");
+                          else paint(1, "در حال اتصال...");
+                      });
                   }
               };
 
@@ -88,22 +106,52 @@ jobs:
                   public void onServiceDisconnected(ComponentName n) { api = null; }
               };
 
+              int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              GradientDrawable shape(int radius, int... colors) {
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+                  g.setCornerRadius(dp(radius));
+                  return g;
+              }
+
+              TextView text(LinearLayout parent, String value, int size, int color, int width, int height, int top) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+                  lp.topMargin = dp(top);
+                  parent.addView(t, lp);
+                  return t;
+              }
+
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
-                  LinearLayout layout = new LinearLayout(this);
-                  layout.setOrientation(LinearLayout.VERTICAL);
-                  layout.setPadding(60, 150, 60, 60);
-                  status = new TextView(this);
-                  status.setTextSize(18);
-                  countries = new Spinner(this);
-                  layout.addView(status);
-                  layout.addView(countries);
-                  button(layout, "اتصال (Connect)", () -> connect());
-                  button(layout, "قطع (Disconnect)", () -> {
-                      try { if (api != null) api.disconnect(); } catch (Exception e) { show("خطا: " + e.getMessage()); }
-                  });
-                  button(layout, "به‌روزرسانی سرورها", () -> load());
-                  setContentView(layout);
+                  getWindow().setStatusBarColor(0xFF0B1026);
+                  getWindow().setNavigationBarColor(0xFF1B1446);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER_HORIZONTAL);
+                  l.setPadding(dp(28), dp(40), dp(28), dp(28));
+                  l.setBackground(shape(0, 0xFF0B1026, 0xFF1B1446));
+
+                  text(l, "هیوا وی پی ان", 28, Color.WHITE, -2, -2, 0).setTypeface(null, 1);
+                  text(l, "HIWA VPN", 12, 0xFF7C8DB5, -2, -2, 4).setLetterSpacing(0.4f);
+                  power = text(l, "⏻", 72, Color.WHITE, dp(200), dp(200), 56);
+                  power.setElevation(dp(16));
+                  power.setOnClickListener(v -> toggle());
+                  status = text(l, "", 18, 0xFFC7D2FE, -1, -2, 28);
+                  country = text(l, "🌍  انتخاب کشور  ▾", 18, Color.WHITE, -1, dp(60), 40);
+                  country.setBackground(shape(18, 0xFF232B55, 0xFF2D2466));
+                  country.setOnClickListener(v -> pick());
+                  text(l, "↻  به‌روزرسانی سرورها", 14, 0xFF8EA2FF, -1, dp(48), 14).setOnClickListener(v -> load());
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.addView(l);
+                  setContentView(scroll);
+                  paint(0, "قطع است");
 
                   Intent i = new Intent("de.blinkt.openvpn.api.IOpenVPNAPIService");
                   i.setPackage("de.blinkt.openvpn");
@@ -112,14 +160,37 @@ jobs:
                   load();
               }
 
-              void button(LinearLayout l, String text, Runnable action) {
-                  Button b = new Button(this);
-                  b.setText(text);
-                  b.setOnClickListener(v -> action.run());
-                  l.addView(b);
+              void paint(int state, String message) {
+                  active = state > 0;
+                  int[][] c = {{0xFF4F6BFF, 0xFF8B3DFF}, {0xFFFFB020, 0xFFFF6A3D}, {0xFF00D68F, 0xFF00A3C4}};
+                  GradientDrawable g = shape(100, c[state][0], c[state][1]);
+                  g.setStroke(dp(10), 0x33FFFFFF);
+                  power.setBackground(g);
+                  status.setText(message);
               }
 
-              void show(String text) { runOnUiThread(() -> status.setText(text)); }
+              void show(String message) { runOnUiThread(() -> status.setText(message)); }
+
+              String label(String name) {
+                  String code = servers.get(name).get(0)[6];
+                  if (!code.matches("[A-Z]{2}")) return "🌍  " + name;
+                  return new String(Character.toChars(0x1F1E6 + code.charAt(0) - 'A'))
+                       + new String(Character.toChars(0x1F1E6 + code.charAt(1) - 'A')) + "  " + name;
+              }
+
+              void pick() {
+                  if (servers.isEmpty()) { show("سرورها هنوز آماده نیستند"); return; }
+                  List<String> names = new ArrayList<>(servers.keySet());
+                  String[] items = new String[names.size()];
+                  for (int i = 0; i < items.length; i++) items[i] = label(names.get(i));
+                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                      .setTitle("انتخاب کشور")
+                      .setItems(items, (d, i) -> {
+                          selected = names.get(i);
+                          attempt = 0;
+                          country.setText(items[i] + "  ▾");
+                      }).show();
+              }
 
               void register() {
                   try { api.registerStatusCallback(callback); }
@@ -130,6 +201,12 @@ jobs:
                   if (result != RESULT_OK) show("اجازه داده نشد");
                   else if (code == 1) register();
                   else connect();
+              }
+
+              void toggle() {
+                  if (!active) { connect(); return; }
+                  try { if (api != null) api.disconnect(); paint(0, "قطع است"); }
+                  catch (Exception e) { show("خطا: " + e.getMessage()); }
               }
 
               void load() {
@@ -150,26 +227,25 @@ jobs:
                           }
                           runOnUiThread(() -> {
                               servers = found;
-                              countries.setAdapter(new ArrayAdapter<>(this,
-                                  android.R.layout.simple_spinner_dropdown_item, new ArrayList<>(found.keySet())));
-                              status.setText(found.isEmpty() ? "سروری پیدا نشد" : "آماده");
+                              status.setText(found.isEmpty() ? "سروری پیدا نشد" : active ? "سرورها به‌روز شد" : "آماده اتصال");
                           });
-                      } catch (Exception e) { show("دریافت سرورها ناموفق بود: " + e.getMessage()); }
+                      } catch (Exception e) { show("دریافت سرورها ناموفق بود"); }
                   }).start();
               }
 
               void connect() {
-                  Object country = countries.getSelectedItem();
-                  if (api == null || country == null) { show("OpenVPN یا سرورها آماده نیستند"); return; }
+                  if (api == null) { show("برنامه OpenVPN آماده نیست"); return; }
+                  if (selected == null || !servers.containsKey(selected)) { pick(); return; }
                   try {
                       Intent i = api.prepareVPNService();
                       if (i != null) { startActivityForResult(i, 2); return; }
-                      List<String[]> list = servers.get(country.toString());
+                      List<String[]> list = servers.get(selected);
                       String[] p = list.get(attempt++ % list.size());
                       String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
                       config += "\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      paint(1, "در حال اتصال...");
                       api.startVPN(config);
-                  } catch (Exception e) { show("خطا: " + e.getMessage()); }
+                  } catch (Exception e) { paint(0, "خطا: " + e.getMessage()); }
               }
 
               protected void onDestroy() {
@@ -181,4 +257,4 @@ jobs:
           EOF
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
-        with: {name: MyVPN, path: app/build/outputs/apk/debug/app-debug.apk}
+        with: {name: HiwaVPN, path: app/build/outputs/apk/debug/app-debug.apk}
