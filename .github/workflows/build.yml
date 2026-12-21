@@ -49,7 +49,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 5; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 6; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -285,18 +285,133 @@ jobs:
 
               void pick() {
                   if (servers.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
-                  List<String> names = new ArrayList<>(servers.keySet());
-                  String[] items = new String[names.size() + 1];
-                  items[0] = "\u26A1 Smart Location";
-                  for (int i = 0; i < names.size(); i++)
-                      items[i + 1] = label(names.get(i)) + "  (" + servers.get(names.get(i)).size() + ")";
-                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                      .setTitle("Choose location")
-                      .setItems(items, (d, i) -> {
-                          choose(i == 0 ? null : names.get(i - 1));
-                          if (i > 0) pickServer(names.get(i - 1));
-                      })
-                      .show();
+                  Dialog screen = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(Color.BLACK);
+                  root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+
+                  TextView title = new TextView(this);
+                  title.setText("\u2190   VPN Locations");
+                  title.setTextSize(22);
+                  title.setTypeface(null, 1);
+                  title.setTextColor(Color.WHITE);
+                  title.setPadding(dp(20), dp(20), dp(20), dp(16));
+                  title.setOnClickListener(v -> screen.dismiss());
+                  root.addView(title);
+
+                  EditText search = new EditText(this);
+                  search.setHint("Search country");
+                  search.setSingleLine();
+                  search.setTextColor(Color.WHITE);
+                  search.setHintTextColor(0xFF77778A);
+                  search.setPadding(dp(18), dp(12), dp(18), dp(12));
+                  search.setBackground(shape(16, 0xFF17171F, 0xFF17171F));
+                  root.addView(search, box(-1, -2, 0, 16));
+
+                  ScrollView scroll = new ScrollView(this);
+                  LinearLayout list = column(scroll, new ViewGroup.LayoutParams(-1, -2));
+                  root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  entry(list, "\u26A1", "Smart Location", "Fastest server", 4, 0).setOnClickListener(v -> {
+                      choose(null);
+                      screen.dismiss();
+                      start(null);
+                  });
+                  List<View> groups = new ArrayList<>();
+                  for (String name : servers.keySet()) {
+                      LinearLayout group = column(list, new LinearLayout.LayoutParams(-1, -2));
+                      group.setTag(name.toLowerCase(Locale.ROOT));
+                      groups.add(group);
+                      List<String[]> ranked = new ArrayList<>(servers.get(name));
+                      ranked.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                      String full = label(name);
+                      String flag = full.substring(0, full.indexOf(' '));
+                      View row = entry(group, flag, name, ranked.size() + (ranked.size() == 1 ? " server  \u25BE" : " servers  \u25BE"), bars(ranked.get(0)), 0);
+                      LinearLayout cities = column(group, new LinearLayout.LayoutParams(-1, -2));
+                      cities.setVisibility(View.GONE);
+                      row.setOnClickListener(v -> {
+                          boolean open = cities.getVisibility() == View.GONE;
+                          cities.setVisibility(open ? View.VISIBLE : View.GONE);
+                          if (open && cities.getChildCount() == 0) fill(screen, cities, name, ranked);
+                      });
+                  }
+                  search.addTextChangedListener(new android.text.TextWatcher() {
+                      public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+                      public void onTextChanged(CharSequence c, int a, int b, int d) {
+                          String query = c.toString().trim().toLowerCase(Locale.ROOT);
+                          for (View g : groups) g.setVisibility(g.getTag().toString().contains(query) ? View.VISIBLE : View.GONE);
+                      }
+                      public void afterTextChanged(android.text.Editable e) { }
+                  });
+                  screen.setContentView(root);
+                  screen.show();
+              }
+
+              void fill(Dialog screen, LinearLayout cities, String name, List<String[]> ranked) {
+                  TextView wait = text(cities, "Finding cities...", 14, 0xFF77778A);
+                  new Thread(() -> {
+                      Map<String, String[]> best = new LinkedHashMap<>();
+                      for (String[] p : ranked.subList(0, Math.min(10, ranked.size())))
+                          best.putIfAbsent(city(p[1]), p);
+                      runOnUiThread(() -> {
+                          cities.removeView(wait);
+                          for (Map.Entry<String, String[]> e : best.entrySet()) {
+                              String[] p = e.getValue();
+                              String ping = p[3].matches("\\d+") ? p[3] + " ms" : "ping unknown";
+                              entry(cities, "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28).setOnClickListener(v -> {
+                                  choose(name);
+                                  location.setText("Selected Location\n" + label(name) + " \u2022 " + e.getKey());
+                                  screen.dismiss();
+                                  start(p[1]);
+                              });
+                          }
+                      });
+                  }).start();
+              }
+
+              void start(String ip) {
+                  preferred = ip;
+                  tries = 0;
+                  attempt = 0;
+                  connect();
+              }
+
+              int bars(String[] p) {
+                  try {
+                      long mbps = Long.parseLong(p[4]) / 1000000;
+                      return mbps > 100 ? 4 : mbps > 30 ? 3 : mbps > 10 ? 2 : 1;
+                  } catch (Exception e) { return 1; }
+              }
+
+              View entry(LinearLayout parent, String icon, String name, String detail, int level, int indent) {
+                  LinearLayout row = new LinearLayout(this);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  row.setPadding(dp(16 + indent), dp(12), dp(18), dp(12));
+                  row.setBackground(shape(16, indent > 0 ? 0xFF0C0C11 : 0xFF121219, indent > 0 ? 0xFF0C0C11 : 0xFF121219));
+                  TextView badge = new TextView(this);
+                  badge.setText(icon);
+                  badge.setTextSize(indent > 0 ? 12 : 26);
+                  badge.setTextColor(0xFF35E0C8);
+                  row.addView(badge, new LinearLayout.LayoutParams(dp(indent > 0 ? 28 : 48), -2));
+                  TextView words = new TextView(this);
+                  android.text.SpannableString both = new android.text.SpannableString(name + "\n" + detail);
+                  both.setSpan(new android.text.style.RelativeSizeSpan(0.75f), name.length(), both.length(), 0);
+                  both.setSpan(new android.text.style.ForegroundColorSpan(0xFF8A8A9E), name.length(), both.length(), 0);
+                  words.setText(both);
+                  words.setTextSize(17);
+                  words.setTextColor(Color.WHITE);
+                  row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+                  for (int i = 1; i <= 4; i++) {
+                      View bar = new View(this);
+                      bar.setBackgroundColor(i <= level ? 0xFF00E0A4 : 0xFF33333F);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(4), dp(4 + i * 4));
+                      lp.leftMargin = dp(3);
+                      lp.gravity = Gravity.BOTTOM;
+                      row.addView(bar, lp);
+                  }
+                  parent.addView(row, box(-1, -2, 8, 12));
+                  return row;
               }
 
               String city(String ip) {
@@ -308,35 +423,6 @@ jobs:
                       prefs.edit().putString("city:" + ip, city).apply();
                       return city;
                   } catch (Exception e) { return "Unknown city"; }
-              }
-
-              void pickServer(String name) {
-                  if (!servers.containsKey(name)) return;
-                  List<String[]> list = new ArrayList<>(servers.get(name));
-                  list.sort((a, b) -> Double.compare(rank(b), rank(a)));
-                  List<String[]> top = list.subList(0, Math.min(8, list.size()));
-                  Toast.makeText(this, "Finding cities...", Toast.LENGTH_SHORT).show();
-                  new Thread(() -> {
-                      String[] items = new String[top.size()];
-                      for (int i = 0; i < items.length; i++) {
-                          String[] p = top.get(i);
-                          long mbps = 0;
-                          try { mbps = Long.parseLong(p[4]) / 1000000; } catch (Exception ignored) { }
-                          items[i] = city(p[1]) + "\n" + p[1] + " \u2022 " + p[3] + " ms \u2022 " + mbps + " Mbps";
-                      }
-                      runOnUiThread(() -> {
-                          if (isFinishing() || !name.equals(selected)) return;
-                          new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                              .setTitle(label(name))
-                              .setItems(items, (d, i) -> {
-                                  preferred = top.get(i)[1];
-                                  location.setText("Selected Server\n" + label(name) + " \u2022 " + items[i].split("\n")[0]);
-                                  tries = 0;
-                                  attempt = 0;
-                                  connect();
-                              }).show();
-                      });
-                  }).start();
               }
 
               // Shows where traffic really exits, looked up through the tunnel.
