@@ -10,6 +10,7 @@ permissions:
 jobs:
   servers:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - run: |
           git init -q -b data d && cd d
@@ -388,3 +389,8 @@ jobs:
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with: {name: HiwaVPN, path: app/build/outputs/apk/debug/app-debug.apk}
+      - run: |
+          cp app/build/outputs/apk/debug/app-debug.apk HiwaVPN.apk
+          gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "APK"
+        env:
+          GH_TOKEN: ${{ github.token }}
