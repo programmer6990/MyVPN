@@ -49,7 +49,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 4; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 5; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -109,6 +109,7 @@ jobs:
               boolean active;
               int attempt = 0, tries = 0;
               boolean wanted;
+              String preferred, connectedTo = "";
               final Handler handler = new Handler(Looper.getMainLooper());
               final Runnable failover = () -> {
                   if (!wanted) return;
@@ -122,7 +123,7 @@ jobs:
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
                       runOnUiThread(() -> {
-                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); paint(2, "Connected"); }
+                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); paint(2, "Connected\n" + connectedTo); where(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -223,6 +224,7 @@ jobs:
                   TextView refresh = text(root, "\u21BB Refresh servers", 15, 0xFF7FE7D6);
                   refresh.setPadding(0, dp(24), 0, dp(24));
                   refresh.setOnClickListener(v -> load());
+                  text(root, "Volunteer servers. Avoid banking and sensitive logins.", 12, 0xFF77778A).setPadding(dp(24), 0, dp(24), dp(24));
                   setContentView(scroll);
                   paint(0, "Not connected");
                   cards();
@@ -265,6 +267,7 @@ jobs:
 
               void choose(String name) {
                   selected = name;
+                  preferred = null;
                   attempt = 0;
                   cards();
               }
@@ -289,8 +292,62 @@ jobs:
                       items[i + 1] = label(names.get(i)) + "  (" + servers.get(names.get(i)).size() + ")";
                   new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                       .setTitle("Choose location")
-                      .setItems(items, (d, i) -> choose(i == 0 ? null : names.get(i - 1)))
+                      .setItems(items, (d, i) -> {
+                          choose(i == 0 ? null : names.get(i - 1));
+                          if (i > 0) pickServer(names.get(i - 1));
+                      })
                       .show();
+              }
+
+              String city(String ip) {
+                  String known = prefs.getString("city:" + ip, null);
+                  if (known != null) return known;
+                  try {
+                      org.json.JSONObject o = new org.json.JSONObject(download("https://ipwho.is/" + ip));
+                      String city = o.getString("city");
+                      prefs.edit().putString("city:" + ip, city).apply();
+                      return city;
+                  } catch (Exception e) { return "Unknown city"; }
+              }
+
+              void pickServer(String name) {
+                  if (!servers.containsKey(name)) return;
+                  List<String[]> list = new ArrayList<>(servers.get(name));
+                  list.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                  List<String[]> top = list.subList(0, Math.min(8, list.size()));
+                  Toast.makeText(this, "Finding cities...", Toast.LENGTH_SHORT).show();
+                  new Thread(() -> {
+                      String[] items = new String[top.size()];
+                      for (int i = 0; i < items.length; i++) {
+                          String[] p = top.get(i);
+                          long mbps = 0;
+                          try { mbps = Long.parseLong(p[4]) / 1000000; } catch (Exception ignored) { }
+                          items[i] = city(p[1]) + "\n" + p[1] + " \u2022 " + p[3] + " ms \u2022 " + mbps + " Mbps";
+                      }
+                      runOnUiThread(() -> {
+                          if (isFinishing() || !name.equals(selected)) return;
+                          new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                              .setTitle(label(name))
+                              .setItems(items, (d, i) -> {
+                                  preferred = top.get(i)[1];
+                                  location.setText("Selected Server\n" + label(name) + " \u2022 " + items[i].split("\n")[0]);
+                                  tries = 0;
+                                  attempt = 0;
+                                  connect();
+                              }).show();
+                      });
+                  }).start();
+              }
+
+              // Shows where traffic really exits, looked up through the tunnel.
+              void where() {
+                  handler.postDelayed(() -> new Thread(() -> {
+                      try {
+                          org.json.JSONObject o = new org.json.JSONObject(download("https://ipwho.is/"));
+                          String text = "Connected\n" + o.getString("city") + ", " + o.getString("country") + "\nIP " + o.getString("ip");
+                          runOnUiThread(() -> { if (wanted && active) status.setText(text); });
+                      } catch (Exception ignored) { }
+                  }).start(), 2000);
               }
 
               void register() {
@@ -390,6 +447,8 @@ jobs:
                   if (list.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
                   list = new ArrayList<>(list);
                   list.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                  for (int n = 0; n < list.size(); n++)
+                      if (list.get(n)[1].equals(preferred)) { list.add(0, list.remove(n)); break; }
                   try {
                       Intent i = api.prepareVPNService();
                       if (i != null) { startActivityForResult(i, 2); return; }
@@ -400,7 +459,8 @@ jobs:
                           prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
                       cards();
                       wanted = true;
-                      paint(1, "Connecting... server " + (tries + 1));
+                      connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
+                      paint(1, "Connecting...\n" + connectedTo);
                       api.startVPN(config);
                       handler.removeCallbacks(failover);
                       handler.postDelayed(failover, 20000);
