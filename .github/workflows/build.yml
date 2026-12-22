@@ -2,25 +2,12 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore: [sources.txt]
   workflow_dispatch:
-  schedule:
-    - cron: '17 */3 * * *'
 permissions:
   contents: write
 jobs:
-  servers:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - run: |
-          git init -q -b data d && cd d
-          curl -fsSL --retry 3 https://www.vpngate.net/api/iphone/ -o servers.csv
-          test $(wc -l < servers.csv) -gt 5
-          git add servers.csv
-          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm servers
-          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} data
   build:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v4
@@ -49,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 7; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 9; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -497,8 +484,75 @@ jobs:
                   }
               }
 
+              // Built-in sources, plus any listed in sources.txt on GitHub.
+              String fetch() {
+                  String list = race();
+                  if (list != null) new Thread(() -> readSources()).start();
+                  else if (readSources()) list = race();
+                  return list;
+              }
+
+              boolean readSources() {
+                  String[] places = {"https://raw.githubusercontent.com/programmer6990/MyVPN/main/sources.txt",
+                      "https://cdn.jsdelivr.net/gh/programmer6990/MyVPN@main/sources.txt"};
+                  for (String place : places) {
+                      try {
+                          prefs.edit().putString("sources", download(place)).apply();
+                          return true;
+                      } catch (Exception ignored) { }
+                  }
+                  return false;
+              }
+
+              // Asks every source at once and takes the first good list, within 25 seconds.
+              String race() {
+                  Set<String> sources = new LinkedHashSet<>(Arrays.asList(
+                      "https://www.vpngate.net/api/iphone/",
+                      "https://cdn.jsdelivr.net/gh/AbolDev/vpngate-mirror@main/vpngate.csv",
+                      "https://raw.githubusercontent.com/thihabobo/vpngate-cache/main/servers.csv",
+                      "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv",
+                      "https://cdn.jsdelivr.net/gh/thihabobo/vpngate-cache@main/servers.csv"));
+                  for (String line : prefs.getString("sources", "").split("\n"))
+                      if (line.trim().startsWith("https://")) sources.add(line.trim());
+                  java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(sources.size());
+                  java.util.concurrent.CompletionService<String> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
+                  for (String url : sources) done.submit(() -> download(url));
+                  long end = System.currentTimeMillis() + 25000;
+                  try {
+                      for (int i = 0; i < sources.size(); i++) {
+                          java.util.concurrent.Future<String> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
+                              java.util.concurrent.TimeUnit.MILLISECONDS);
+                          if (next == null) break;
+                          try {
+                              String text = next.get();
+                              if (!parse(text).isEmpty()) return text;
+                          } catch (Exception ignored) { }
+                      }
+                  } catch (InterruptedException ignored) {
+                  } finally { pool.shutdownNow(); }
+                  return null;
+              }
+
+              // Server configs come from strangers: keep only harmless directives and certificates.
+              String clean(String config) {
+                  StringBuilder out = new StringBuilder();
+                  String block = null;
+                  for (String raw : config.split("\n")) {
+                      String line = raw.trim();
+                      if (block != null) {
+                          out.append(line).append('\n');
+                          if (line.equals("</" + block + ">")) block = null;
+                      } else if (line.equals("<ca>") || line.equals("<cert>") || line.equals("<key>")) {
+                          block = line.substring(1, line.length() - 1);
+                          out.append(line).append('\n');
+                      } else if (line.matches("client|dev tun|proto (tcp|udp)|remote [\\w.\\-]+ \\d+|cipher [\\w\\-]+|auth [\\w\\-]+|resolv-retry \\w+|nobind|persist-key|persist-tun"))
+                          out.append(line).append('\n');
+                  }
+                  return out.toString();
+              }
+
               void load() {
-                  if (loading) return;
+                  if (loading) { show("Still loading, please wait..."); return; }
                   loading = true;
                   handler.removeCallbacks(reload);
                   if (!active) show("Loading servers...");
@@ -514,15 +568,7 @@ jobs:
                               runOnUiThread(() -> { if (servers.isEmpty()) servers = old; });
                           } catch (Exception ignored) { }
                       }
-                      String csv = null;
-                      String[] sources = {"https://www.vpngate.net/api/iphone/",
-                          "https://raw.githubusercontent.com/REPO_NAME/data/servers.csv"};
-                      for (int round = 0; round < 2 && csv == null; round++) for (String url : sources) {
-                          try {
-                              String text = download(url);
-                              if (!parse(text).isEmpty()) { csv = text; break; }
-                          } catch (Exception ignored) { }
-                      }
+                      String csv = fetch();
                       boolean saved = csv == null;
                       try {
                           if (csv != null) {
@@ -563,7 +609,7 @@ jobs:
                       Intent i = api.prepareVPNService();
                       if (i != null) { startActivityForResult(i, 2); return; }
                       String[] p = list.get(attempt++ % list.size());
-                      String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
+                      String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
                       config += "\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
                           prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
@@ -586,7 +632,6 @@ jobs:
               }
           }
           EOF
-      - run: sed -i "s#REPO_NAME#$GITHUB_REPOSITORY#" app/src/main/java/my/vpn/MainActivity.java
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with: {name: HiwaVPN, path: app/build/outputs/apk/debug/app-debug.apk}
