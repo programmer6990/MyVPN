@@ -49,7 +49,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 6; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 7; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -108,7 +108,10 @@ jobs:
               String selected;
               boolean active;
               int attempt = 0, tries = 0;
-              boolean wanted;
+              boolean wanted, loading;
+              long updated;
+              int retries;
+              final Runnable reload = () -> load();
               String preferred, connectedTo = "";
               final Handler handler = new Handler(Looper.getMainLooper());
               final Runnable failover = () -> {
@@ -123,7 +126,7 @@ jobs:
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
                       runOnUiThread(() -> {
-                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); paint(2, "Connected\n" + connectedTo); where(); }
+                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); paint(2, "Connected\n" + connectedTo); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -233,7 +236,12 @@ jobs:
                   i.setPackage("de.blinkt.openvpn");
                   if (!bindService(i, connection, BIND_AUTO_CREATE))
                       show("Install OpenVPN for Android first");
-                  load();
+                  }
+
+              protected void onResume() {
+                  super.onResume();
+                  retries = 0;
+                  if (System.currentTimeMillis() - updated > 5 * 60000) load();
               }
 
               TextView recent(LinearLayout row) {
@@ -490,8 +498,22 @@ jobs:
               }
 
               void load() {
-                  show("Loading servers...");
+                  if (loading) return;
+                  loading = true;
+                  handler.removeCallbacks(reload);
+                  if (!active) show("Loading servers...");
+                  File cache = new File(getFilesDir(), "servers.csv");
+                  boolean empty = servers.isEmpty();
                   new Thread(() -> {
+                      // Show the saved list at once, while a fresh one downloads.
+                      if (empty && cache.exists()) {
+                          try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
+                              byte[] data = new byte[(int) cache.length()];
+                              in.readFully(data);
+                              Map<String, List<String[]>> old = parse(new String(data, "UTF-8"));
+                              runOnUiThread(() -> { if (servers.isEmpty()) servers = old; });
+                          } catch (Exception ignored) { }
+                      }
                       String csv = null;
                       String[] sources = {"https://www.vpngate.net/api/iphone/",
                           "https://raw.githubusercontent.com/REPO_NAME/data/servers.csv"};
@@ -501,7 +523,6 @@ jobs:
                               if (!parse(text).isEmpty()) { csv = text; break; }
                           } catch (Exception ignored) { }
                       }
-                      File cache = new File(getFilesDir(), "servers.csv");
                       boolean saved = csv == null;
                       try {
                           if (csv != null) {
@@ -514,6 +535,9 @@ jobs:
                       } catch (Exception ignored) { }
                       Map<String, List<String[]>> found = csv == null ? new TreeMap<>() : parse(csv);
                       runOnUiThread(() -> {
+                          loading = false;
+                          if (!saved) updated = System.currentTimeMillis();
+                          else if (retries++ < 3) handler.postDelayed(reload, 15000);
                           servers = found;
                           SharedPreferences.Editor e = prefs.edit();
                           for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
@@ -555,6 +579,7 @@ jobs:
 
               protected void onDestroy() {
                   handler.removeCallbacks(failover);
+                  handler.removeCallbacks(reload);
                   try { if (api != null) api.unregisterStatusCallback(callback); unbindService(connection); }
                   catch (Exception ignored) { }
                   super.onDestroy();
