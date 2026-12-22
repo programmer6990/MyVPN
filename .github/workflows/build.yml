@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 15; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 16; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -859,6 +859,7 @@ jobs:
                       wanted = true;
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
+                      if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
                       target = Math.max(target, 35);
                       api.startVPN(config);
                       handler.removeCallbacks(failover);
