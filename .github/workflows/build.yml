@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 9; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 10; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -96,6 +96,9 @@ jobs:
               boolean active;
               int attempt = 0, tries = 0;
               boolean wanted, loading;
+              List<String[]> queue;
+              String current;
+              int generation;
               long updated;
               int retries;
               final Runnable reload = () -> load();
@@ -113,7 +116,7 @@ jobs:
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
                       runOnUiThread(() -> {
-                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); paint(2, "Connected\n" + connectedTo); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
+                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -366,6 +369,8 @@ jobs:
               }
 
               void start(String ip) {
+                  if (active) stop();
+                  queue = null;
                   preferred = ip;
                   tries = 0;
                   attempt = 0;
@@ -444,11 +449,16 @@ jobs:
 
               void toggle() {
                   if (active) { stop(); return; }
+                  queue = null;
+                  preferred = null;
                   tries = 0;
+                  attempt = 0;
                   connect();
               }
 
               void stop() {
+                  generation++;
+                  queue = null;
                   wanted = false;
                   handler.removeCallbacks(failover);
                   try { if (api != null) api.disconnect(); paint(0, "Not connected"); }
@@ -464,10 +474,11 @@ jobs:
 
               Map<String, List<String[]>> parse(String csv) {
                   Map<String, List<String[]>> found = new TreeMap<>();
+                  Set<String> seen = new HashSet<>();
                   for (String line : csv.split("\r?\n")) {
                       String[] p = line.split(",");
                       if (line.startsWith("*") || line.startsWith("#") || p.length < 15) continue;
-                      found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
+                      if (seen.add(p[1])) found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
                   }
                   return found;
               }
@@ -525,7 +536,13 @@ jobs:
                           if (next == null) break;
                           try {
                               String text = next.get();
-                              if (!parse(text).isEmpty()) return text;
+                              if (parse(text).isEmpty()) continue;
+                          StringBuilder all = new StringBuilder(text);
+                          long extra = System.currentTimeMillis() + 3000;
+                          for (java.util.concurrent.Future<String> more; (more = done.poll(Math.max(1, extra - System.currentTimeMillis()),
+                                  java.util.concurrent.TimeUnit.MILLISECONDS)) != null; )
+                              try { all.append("\n").append(more.get()); } catch (Exception ignored) { }
+                          return all.toString();
                           } catch (Exception ignored) { }
                       }
                   } catch (InterruptedException ignored) {
@@ -595,22 +612,61 @@ jobs:
                   }).start();
               }
 
-              void connect() {
-                  if (api == null) { show("OpenVPN for Android is not ready"); return; }
+              // Tests the best candidates from this phone before connecting.
+              void prepare() {
                   List<String[]> list = new ArrayList<>();
-                  if (selected != null && servers.containsKey(selected)) list = servers.get(selected);
+                  if (selected != null && servers.containsKey(selected)) list.addAll(servers.get(selected));
                   else for (List<String[]> l : servers.values()) list.addAll(l);
                   if (list.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
-                  list = new ArrayList<>(list);
                   list.sort((a, b) -> Double.compare(rank(b), rank(a)));
-                  for (int n = 0; n < list.size(); n++)
-                      if (list.get(n)[1].equals(preferred)) { list.add(0, list.remove(n)); break; }
+                  String first = preferred != null ? preferred : prefs.getString("last", null);
+                  int ticket = ++generation;
+                  wanted = true;
+                  paint(1, "Testing servers...");
+                  new Thread(() -> {
+                      List<String[]> top = new ArrayList<>(list.subList(0, Math.min(30, list.size())));
+                      java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(15);
+                      Map<String, Long> time = new java.util.concurrent.ConcurrentHashMap<>();
+                      for (String[] p : top) pool.execute(() -> time.put(p[1], probe(p)));
+                      pool.shutdown();
+                      try { pool.awaitTermination(6, java.util.concurrent.TimeUnit.SECONDS); }
+                      catch (InterruptedException ignored) { }
+                      top.sort((a, b) -> Long.compare(time.getOrDefault(a[1], 9000L), time.getOrDefault(b[1], 9000L)));
+                      top.addAll(list.subList(top.size(), list.size()));
+                      for (String[] p : list)
+                          if (p[1].equals(first)) { top.remove(p); top.add(0, p); break; }
+                      runOnUiThread(() -> {
+                          if (ticket != generation) return;
+                          queue = top;
+                          connect();
+                      });
+                  }).start();
+              }
+
+              // TCP connect time in ms. UDP servers cannot be tested, so they come after the reachable ones.
+              long probe(String[] p) {
+                  try {
+                      String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
+                      java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^remote (\\S+) (\\d+)").matcher(config);
+                      if (!config.contains("proto tcp") || !m.find()) return 5000;
+                      long start = System.currentTimeMillis();
+                      try (Socket socket = new Socket()) {
+                          socket.connect(new InetSocketAddress(m.group(1), Integer.parseInt(m.group(2))), 2500);
+                      }
+                      return System.currentTimeMillis() - start;
+                  } catch (Exception e) { return 9000; }
+              }
+
+              void connect() {
+                  if (api == null) { show("OpenVPN for Android is not ready"); return; }
+                  if (queue == null) { prepare(); return; }
                   try {
                       Intent i = api.prepareVPNService();
                       if (i != null) { startActivityForResult(i, 2); return; }
-                      String[] p = list.get(attempt++ % list.size());
+                      String[] p = queue.get(attempt++ % queue.size());
+                      current = p[1];
                       String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
-                      config += "\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
                           prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
                       cards();
@@ -619,7 +675,7 @@ jobs:
                       paint(1, "Connecting...\n" + connectedTo);
                       api.startVPN(config);
                       handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 20000);
+                      handler.postDelayed(failover, 15000);
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
