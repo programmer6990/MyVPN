@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 12; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 15; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -76,6 +76,20 @@ jobs:
               ox=(min(xs)+max(xs)-size)/2; oy=(min(ys)+max(ys)-size)/2
               out.append(code+'|'+';'.join(' '.join('%d,%d'%((x-ox)/size*1000,(y-oy)/size*1000) for x,y in r) for r in pts))
           open(sys.argv[2],'w').write('\n'.join(out))
+
+          world=[]
+          for f in json.load(open(sys.argv[1],encoding='utf-8'))['features']:
+              code=f['properties'].get('ISO_A2_EH','')
+              g=f['geometry']
+              rings=[]
+              for p in (g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']]):
+                  pts=[]
+                  for x,y in p[0]:
+                      q='%d,%d'%((x+180)*10,(85-y)*10)
+                      if y>-58 and (not pts or pts[-1]!=q): pts.append(q)
+                  if len(pts)>3: rings.append(' '.join(pts))
+              if rings: world.append((code if len(code)==2 else '--')+'|'+';'.join(rings))
+          open(sys.argv[2].replace('maps','world'),'w').write('\n'.join(world))
           EOF
           curl -fsSL --retry 3 https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson -o world.json
           mkdir -p app/src/main/assets
@@ -129,6 +143,10 @@ jobs:
               View ring, backdrop;
               int state;
               float shown, target;
+              long since;
+              List<String> codes;
+              List<Path> shapes;
+              Map<String, RectF> mainland;
               String mapCode = "";
               List<String[]> queue;
               String current;
@@ -226,6 +244,7 @@ jobs:
                   ScrollView scroll = new ScrollView(this);
                   scroll.setBackgroundColor(Color.BLACK);
                   scroll.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  scroll.setFillViewport(true);
                   LinearLayout root = column(scroll, new ViewGroup.LayoutParams(-1, -2));
 
                   LinearLayout header = column(root, box(-1, dp(230), 0, 0));
@@ -238,22 +257,18 @@ jobs:
 
                   power = new ImageView(this);
                   power.setImageResource(R.drawable.power);
-                  power.setPadding(dp(32), dp(32), dp(32), dp(32));
+                  power.setPadding(dp(48), dp(48), dp(48), dp(48));
                   power.setElevation(dp(18));
                   power.setOnClickListener(v -> toggle());
                   FrameLayout stage = new FrameLayout(this);
-                  backdrop = new View(this) {
-                      protected void onDraw(Canvas c) { drawMap(c, getWidth()); }
-                  };
                   ring = new View(this) {
                       protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
                   };
-                  stage.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
-                                    stage.addView(power, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+                                                      stage.addView(power, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
                   ring.setElevation(dp(24));
                   ring.setOutlineProvider(null);
-                  stage.addView(ring, new FrameLayout.LayoutParams(dp(152), dp(152), Gravity.CENTER));
-                  root.addView(stage, box(dp(340), dp(340), -170, 0));
+                  stage.addView(ring, new FrameLayout.LayoutParams(dp(208), dp(208), Gravity.CENTER));
+                  root.addView(stage, box(dp(230), dp(230), -125, 0));
 
                   status = text(root, "", 22, Color.WHITE);
                   status.setTypeface(null, 1);
@@ -268,6 +283,11 @@ jobs:
                   refresh.setPadding(0, dp(24), 0, dp(24));
                   refresh.setOnClickListener(v -> load());
                   text(root, "Volunteer servers. Avoid banking and sensitive logins.", 12, 0xFF77778A).setPadding(dp(24), 0, dp(24), dp(24));
+                  backdrop = new View(this) {
+                      protected void onDraw(Canvas c) { drawWorld(c, getWidth(), getHeight()); }
+                  };
+                  backdrop.setMinimumHeight(dp(170));
+                  root.addView(backdrop, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(scroll);
                   paint(0, "Not connected");
                   cards();
@@ -322,6 +342,7 @@ jobs:
 
               // Percentage ring: each connection stage sets a target, and the number moves towards it.
               void drawRing(Canvas c, int width) {
+                  if (state == 2) { drawTimer(c, width); return; }
                   if (state != 1) return;
                   shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
                   Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -342,41 +363,81 @@ jobs:
                   ring.postInvalidateOnAnimation();
               }
 
-              // The connected country's outline, filled with its flag.
-              void drawMap(Canvas c, int width) {
-                  if (state != 2) return;
-                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("maps.txt")));
-                       InputStream in = getAssets().open("flags/" + mapCode.toLowerCase(Locale.ROOT) + ".png")) {
+              void drawTimer(Canvas c, int width) {
+                  Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(dp(3));
+                  paint.setColor(0xFF35E0C8);
+                  c.drawCircle(width / 2f, width / 2f, width / 2f - dp(4), paint);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(Color.WHITE);
+                  paint.setTextAlign(Paint.Align.CENTER);
+                  paint.setTextSize(dp(28));
+                  long sec = (System.currentTimeMillis() - since) / 1000;
+                  c.drawText(String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60), width / 2f, width / 2f - dp(4), paint);
+                  paint.setTextSize(dp(22));
+                  paint.setFakeBoldText(true);
+                  c.drawText("Stop", width / 2f, width / 2f + dp(32), paint);
+                  ring.postInvalidateDelayed(500);
+              }
+
+              void loadWorld() {
+                  codes = new ArrayList<>();
+                  shapes = new ArrayList<>();
+                  mainland = new HashMap<>();
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("world.txt")))) {
                       for (String line; (line = r.readLine()) != null; ) {
-                          if (!line.startsWith(mapCode + "|")) continue;
                           Path path = new Path();
+                          String code = line.substring(0, 2);
                           for (String part : line.substring(3).split(";")) {
-                              boolean first = true;
+                              Path piece = new Path();
                               for (String point : part.split(" ")) {
                                   String[] xy = point.split(",");
-                                  float x = Integer.parseInt(xy[0]) * width / 1000f, y = Integer.parseInt(xy[1]) * width / 1000f;
-                                  if (first) path.moveTo(x, y); else path.lineTo(x, y);
-                                  first = false;
+                                  float x = Integer.parseInt(xy[0]), y = Integer.parseInt(xy[1]);
+                                  if (piece.isEmpty()) piece.moveTo(x, y); else piece.lineTo(x, y);
                               }
-                              path.close();
+                              piece.close();
+                              path.addPath(piece);
+                              RectF box = new RectF();
+                              piece.computeBounds(box, true);
+                              RectF old = mainland.get(code);
+                              if (old == null || box.width() * box.height() > old.width() * old.height()) mainland.put(code, box);
                           }
-                          Bitmap flag = BitmapFactory.decodeStream(in);
-                          RectF box = new RectF();
-                          path.computeBounds(box, true);
-                          float scale = Math.max(box.width() / flag.getWidth(), box.height() / flag.getHeight());
-                          float w = flag.getWidth() * scale, h = flag.getHeight() * scale;
-                          c.save();
-                          c.clipPath(path);
-                          c.drawBitmap(flag, null, new RectF(box.centerX() - w / 2, box.centerY() - h / 2,
-                              box.centerX() + w / 2, box.centerY() + h / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
-                          c.restore();
-                          Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
-                          edge.setStyle(Paint.Style.STROKE);
-                          edge.setStrokeWidth(dp(1));
-                          edge.setColor(Color.WHITE);
-                          c.drawPath(path, edge);
-                          break;
+                          codes.add(code);
+                          shapes.add(path);
                       }
+                  } catch (Exception ignored) { }
+              }
+
+              // World map; the connected country is filled with its flag and marked.
+              void drawWorld(Canvas c, int width, int height) {
+                  if (shapes == null) loadWorld();
+                  float scale = Math.min(width / 3600f, height / 1430f);
+                  c.translate((width - 3600 * scale) / 2, (height - 1430 * scale) / 2);
+                  c.scale(scale, scale);
+                  Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  fill.setColor(0xFF232838);
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setColor(0xFF000000);
+                  line.setStrokeWidth(2);
+                  for (Path path : shapes) {
+                      c.drawPath(path, fill);
+                      c.drawPath(path, line);
+                  }
+                  RectF box = mainland.get(mapCode);
+                  if (state != 2 || box == null) return;
+                  try (InputStream in = getAssets().open("flags/" + mapCode.toLowerCase(Locale.ROOT) + ".png")) {
+                      Bitmap flag = BitmapFactory.decodeStream(in);
+                      for (int i = 0; i < shapes.size(); i++) {
+                          if (!codes.get(i).equals(mapCode)) continue;
+                          c.save();
+                          c.clipPath(shapes.get(i));
+                          c.drawBitmap(flag, null, box, new Paint(Paint.FILTER_BITMAP_FLAG));
+                          c.restore();
+                      }
+                      line.setColor(0xFF35E0C8);
+                      line.setStrokeWidth(dp(2) / scale);
+                      c.drawCircle(box.centerX(), box.centerY(), Math.max(dp(11) / scale, Math.max(box.width(), box.height()) * 0.7f), line);
                   } catch (Exception ignored) { }
               }
 
@@ -384,13 +445,18 @@ jobs:
                   active = state > 0;
                   this.state = state;
                   if (state != 1) { shown = 0; target = 0; }
-                  power.setImageAlpha(state == 1 ? 0 : 255);
+                  power.setImageAlpha(state == 0 ? 255 : 0);
+                  if (state == 0) { since = 0; if (prefs != null) prefs.edit().remove("since").apply(); }
+                  if (state == 2 && since == 0) {
+                      since = prefs.getLong("since", System.currentTimeMillis());
+                      prefs.edit().putLong("since", since).apply();
+                  }
                   ring.invalidate();
+                 
                   backdrop.invalidate();
                   int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
                   GradientDrawable g = shape(100, c[state][0], c[state][1]);
                   g.setStroke(dp(6), state == 0 ? 0xFF35E0C8 : 0x55FFFFFF);
-                  if (state == 2) g.setAlpha(170);
                   power.setBackground(g);
                   status.setText(message);
               }
