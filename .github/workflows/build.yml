@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 10; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 11; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -55,6 +55,31 @@ jobs:
               <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,3V12M7,6.3A8,8 0,1 0,17 6.3"/>
           </vector>
           EOF
+          cat > maps.py <<'EOF'
+          import json,math,sys
+          out=[]
+          for f in json.load(open(sys.argv[1],encoding='utf-8'))['features']:
+              code=f['properties'].get('ISO_A2_EH','')
+              g=f['geometry']
+              if len(code)!=2: continue
+              rings=[p[0] for p in (g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']])]
+              def area(r): return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(r,r[1:])))/2
+              big=max(rings,key=area); cx,cy=big[0]
+              wrap=lambda x: x-360 if x-cx>180 else x+360 if cx-x>180 else x
+              rings=[[(wrap(x),y) for x,y in r] for r in rings]
+              big=max(rings,key=area)
+              rings=[r for r in rings if area(r)>=area(big)*0.02 and abs(r[0][0]-cx)<30 and abs(r[0][1]-cy)<25]
+              k=math.cos(math.radians(cy))
+              pts=[[(x*k,-y) for x,y in r] for r in rings]
+              xs=[x for r in pts for x,y in r]; ys=[y for r in pts for x,y in r]
+              size=max(max(xs)-min(xs),max(ys)-min(ys))
+              ox=(min(xs)+max(xs)-size)/2; oy=(min(ys)+max(ys)-size)/2
+              out.append(code+'|'+';'.join(' '.join('%d,%d'%((x-ox)/size*1000,(y-oy)/size*1000) for x,y in r) for r in pts))
+          open(sys.argv[2],'w').write('\n'.join(out))
+          EOF
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson -o world.json
+          mkdir -p app/src/main/assets
+          python3 maps.py world.json app/src/main/assets/maps.txt
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
@@ -75,7 +100,7 @@ jobs:
 
           import android.app.*;
           import android.content.*;
-          import android.graphics.Color;
+          import android.graphics.*;
           import android.graphics.drawable.GradientDrawable;
           import android.os.*;
           import android.util.Base64;
@@ -96,6 +121,9 @@ jobs:
               boolean active;
               int attempt = 0, tries = 0;
               boolean wanted, loading;
+              View ring, backdrop;
+              int state;
+              String mapCode = "";
               List<String[]> queue;
               String current;
               int generation;
@@ -203,11 +231,21 @@ jobs:
                   power.setPadding(dp(48), dp(48), dp(48), dp(48));
                   power.setElevation(dp(18));
                   power.setOnClickListener(v -> toggle());
-                  root.addView(power, box(dp(180), dp(180), -100, 0));
+                  FrameLayout stage = new FrameLayout(this);
+                  backdrop = new View(this) {
+                      protected void onDraw(Canvas c) { drawMap(c, getWidth()); }
+                  };
+                  ring = new View(this) {
+                      protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
+                  };
+                  stage.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+                  stage.addView(ring, new FrameLayout.LayoutParams(dp(210), dp(210), Gravity.CENTER));
+                  stage.addView(power, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
+                  root.addView(stage, box(dp(300), dp(300), -160, 0));
 
                   status = text(root, "", 22, Color.WHITE);
                   status.setTypeface(null, 1);
-                  status.setPadding(dp(16), dp(20), dp(16), 0);
+                  status.setPadding(dp(16), 0, dp(16), 0);
                   location = card(root, box(-1, -2, 28, 24));
                   location.setOnClickListener(v -> pick());
                   LinearLayout row = new LinearLayout(this);
@@ -270,8 +308,50 @@ jobs:
                   cards();
               }
 
+              // Spinning arc around the button while connecting.
+              void drawRing(Canvas c, int width) {
+                  if (state != 1) return;
+                  Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(dp(6));
+                  paint.setStrokeCap(Paint.Cap.ROUND);
+                  paint.setColor(0xFF35E0C8);
+                  float angle = SystemClock.uptimeMillis() % 1200 * 0.3f, edge = dp(4);
+                  c.drawArc(edge, edge, width - edge, width - edge, angle, 100, false, paint);
+                  c.drawArc(edge, edge, width - edge, width - edge, angle + 180, 100, false, paint);
+                  ring.postInvalidateOnAnimation();
+              }
+
+              // Outline of the connected country behind the button.
+              void drawMap(Canvas c, int width) {
+                  if (state != 2) return;
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("maps.txt")))) {
+                      for (String line; (line = r.readLine()) != null; ) {
+                          if (!line.startsWith(mapCode + "|")) continue;
+                          Path path = new Path();
+                          for (String part : line.substring(3).split(";")) {
+                              boolean first = true;
+                              for (String point : part.split(" ")) {
+                                  String[] xy = point.split(",");
+                                  float x = Integer.parseInt(xy[0]) * width / 1000f, y = Integer.parseInt(xy[1]) * width / 1000f;
+                                  if (first) path.moveTo(x, y); else path.lineTo(x, y);
+                                  first = false;
+                              }
+                              path.close();
+                          }
+                          Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                          paint.setColor(0x5500E0A4);
+                          c.drawPath(path, paint);
+                          break;
+                      }
+                  } catch (Exception ignored) { }
+              }
+
               void paint(int state, String message) {
                   active = state > 0;
+                  this.state = state;
+                  ring.invalidate();
+                  backdrop.invalidate();
                   int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
                   GradientDrawable g = shape(100, c[state][0], c[state][1]);
                   g.setStroke(dp(6), state == 0 ? 0xFF35E0C8 : 0x55FFFFFF);
@@ -431,7 +511,8 @@ jobs:
                       try {
                           org.json.JSONObject o = new org.json.JSONObject(download("https://ipwho.is/"));
                           String text = "Connected\n" + o.getString("city") + ", " + o.getString("country") + "\nIP " + o.getString("ip");
-                          runOnUiThread(() -> { if (wanted && active) status.setText(text); });
+                          String code = o.getString("country_code");
+                          runOnUiThread(() -> { if (wanted && active) { status.setText(text); mapCode = code; backdrop.invalidate(); } });
                       } catch (Exception ignored) { }
                   }).start(), 2000);
               }
@@ -665,6 +746,7 @@ jobs:
                       if (i != null) { startActivityForResult(i, 2); return; }
                       String[] p = queue.get(attempt++ % queue.size());
                       current = p[1];
+                      mapCode = p[6];
                       String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
                       config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
