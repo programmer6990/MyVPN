@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 16; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 17; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -435,9 +435,6 @@ jobs:
                           c.drawBitmap(flag, null, box, new Paint(Paint.FILTER_BITMAP_FLAG));
                           c.restore();
                       }
-                      line.setColor(0xFF35E0C8);
-                      line.setStrokeWidth(dp(2) / scale);
-                      c.drawCircle(box.centerX(), box.centerY(), Math.max(dp(11) / scale, Math.max(box.width(), box.height()) * 0.7f), line);
                   } catch (Exception ignored) { }
               }
 
