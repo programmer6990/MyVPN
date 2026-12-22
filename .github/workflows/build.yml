@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'my.vpn'
               compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 11; versionName '1.0' }
+              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 12; versionName '1.0' }
               buildFeatures { aidl true }
           }
           EOF
@@ -80,6 +80,11 @@ jobs:
           curl -fsSL --retry 3 https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson -o world.json
           mkdir -p app/src/main/assets
           python3 maps.py world.json app/src/main/assets/maps.txt
+          git clone -q https://github.com/hampusborgos/country-flags /tmp/flags
+          git -C /tmp/flags checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
+          mkdir -p app/src/main/assets/flags
+          for f in /tmp/flags/svg/??.svg; do rsvg-convert -w 320 "$f" -o app/src/main/assets/flags/$(basename "$f" .svg).png; done
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
@@ -123,6 +128,7 @@ jobs:
               boolean wanted, loading;
               View ring, backdrop;
               int state;
+              float shown, target;
               String mapCode = "";
               List<String[]> queue;
               String current;
@@ -144,7 +150,11 @@ jobs:
               IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
                   public void newStatus(String uuid, String state, String message, String level) {
                       runOnUiThread(() -> {
-                          if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
+                          if (state.equals("WAIT") || state.equals("RESOLVE") || state.equals("TCP_CONNECT")) target = Math.max(target, 45);
+                      if (state.equals("AUTH")) target = Math.max(target, 60);
+                      if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
+                      if (state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES")) target = Math.max(target, 90);
+                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -228,7 +238,7 @@ jobs:
 
                   power = new ImageView(this);
                   power.setImageResource(R.drawable.power);
-                  power.setPadding(dp(48), dp(48), dp(48), dp(48));
+                  power.setPadding(dp(32), dp(32), dp(32), dp(32));
                   power.setElevation(dp(18));
                   power.setOnClickListener(v -> toggle());
                   FrameLayout stage = new FrameLayout(this);
@@ -239,9 +249,11 @@ jobs:
                       protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
                   };
                   stage.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
-                  stage.addView(ring, new FrameLayout.LayoutParams(dp(210), dp(210), Gravity.CENTER));
-                  stage.addView(power, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
-                  root.addView(stage, box(dp(300), dp(300), -160, 0));
+                                    stage.addView(power, new FrameLayout.LayoutParams(dp(124), dp(124), Gravity.CENTER));
+                  ring.setElevation(dp(24));
+                  ring.setOutlineProvider(null);
+                  stage.addView(ring, new FrameLayout.LayoutParams(dp(152), dp(152), Gravity.CENTER));
+                  root.addView(stage, box(dp(340), dp(340), -170, 0));
 
                   status = text(root, "", 22, Color.WHITE);
                   status.setTypeface(null, 1);
@@ -308,24 +320,33 @@ jobs:
                   cards();
               }
 
-              // Spinning arc around the button while connecting.
+              // Percentage ring: each connection stage sets a target, and the number moves towards it.
               void drawRing(Canvas c, int width) {
                   if (state != 1) return;
+                  shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
                   Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                   paint.setStyle(Paint.Style.STROKE);
-                  paint.setStrokeWidth(dp(6));
+                  paint.setStrokeWidth(dp(8));
                   paint.setStrokeCap(Paint.Cap.ROUND);
+                  float edge = dp(6);
+                  paint.setColor(0x33FFFFFF);
+                  c.drawArc(edge, edge, width - edge, width - edge, 0, 360, false, paint);
                   paint.setColor(0xFF35E0C8);
-                  float angle = SystemClock.uptimeMillis() % 1200 * 0.3f, edge = dp(4);
-                  c.drawArc(edge, edge, width - edge, width - edge, angle, 100, false, paint);
-                  c.drawArc(edge, edge, width - edge, width - edge, angle + 180, 100, false, paint);
+                  c.drawArc(edge, edge, width - edge, width - edge, -90, shown * 3.6f, false, paint);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(Color.WHITE);
+                  paint.setTextAlign(Paint.Align.CENTER);
+                  paint.setFakeBoldText(true);
+                  paint.setTextSize(dp(34));
+                  c.drawText((int) shown + "%", width / 2f, width / 2f + dp(12), paint);
                   ring.postInvalidateOnAnimation();
               }
 
-              // Outline of the connected country behind the button.
+              // The connected country's outline, filled with its flag.
               void drawMap(Canvas c, int width) {
                   if (state != 2) return;
-                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("maps.txt")))) {
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("maps.txt")));
+                       InputStream in = getAssets().open("flags/" + mapCode.toLowerCase(Locale.ROOT) + ".png")) {
                       for (String line; (line = r.readLine()) != null; ) {
                           if (!line.startsWith(mapCode + "|")) continue;
                           Path path = new Path();
@@ -339,9 +360,21 @@ jobs:
                               }
                               path.close();
                           }
-                          Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                          paint.setColor(0x5500E0A4);
-                          c.drawPath(path, paint);
+                          Bitmap flag = BitmapFactory.decodeStream(in);
+                          RectF box = new RectF();
+                          path.computeBounds(box, true);
+                          float scale = Math.max(box.width() / flag.getWidth(), box.height() / flag.getHeight());
+                          float w = flag.getWidth() * scale, h = flag.getHeight() * scale;
+                          c.save();
+                          c.clipPath(path);
+                          c.drawBitmap(flag, null, new RectF(box.centerX() - w / 2, box.centerY() - h / 2,
+                              box.centerX() + w / 2, box.centerY() + h / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+                          c.restore();
+                          Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+                          edge.setStyle(Paint.Style.STROKE);
+                          edge.setStrokeWidth(dp(1));
+                          edge.setColor(Color.WHITE);
+                          c.drawPath(path, edge);
                           break;
                       }
                   } catch (Exception ignored) { }
@@ -350,11 +383,14 @@ jobs:
               void paint(int state, String message) {
                   active = state > 0;
                   this.state = state;
+                  if (state != 1) { shown = 0; target = 0; }
+                  power.setImageAlpha(state == 1 ? 0 : 255);
                   ring.invalidate();
                   backdrop.invalidate();
                   int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
                   GradientDrawable g = shape(100, c[state][0], c[state][1]);
                   g.setStroke(dp(6), state == 0 ? 0xFF35E0C8 : 0x55FFFFFF);
+                  if (state == 2) g.setAlpha(170);
                   power.setBackground(g);
                   status.setText(message);
               }
@@ -512,6 +548,7 @@ jobs:
                           org.json.JSONObject o = new org.json.JSONObject(download("https://ipwho.is/"));
                           String text = "Connected\n" + o.getString("city") + ", " + o.getString("country") + "\nIP " + o.getString("ip");
                           String code = o.getString("country_code");
+                          prefs.edit().putString("map", code).apply();
                           runOnUiThread(() -> { if (wanted && active) { status.setText(text); mapCode = code; backdrop.invalidate(); } });
                       } catch (Exception ignored) { }
                   }).start(), 2000);
@@ -704,6 +741,7 @@ jobs:
                   int ticket = ++generation;
                   wanted = true;
                   paint(1, "Testing servers...");
+                  target = 30;
                   new Thread(() -> {
                       List<String[]> top = new ArrayList<>(list.subList(0, Math.min(30, list.size())));
                       java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(15);
@@ -755,6 +793,7 @@ jobs:
                       wanted = true;
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
+                      target = Math.max(target, 35);
                       api.startVPN(config);
                       handler.removeCallbacks(failover);
                       handler.postDelayed(failover, 15000);
