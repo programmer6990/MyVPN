@@ -1,0 +1,710 @@
+name: Build Windows
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build HiwaVPN.exe
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq mono-mcs libmono-system-windows-forms4.0-cil libmono-system-drawing4.0-cil librsvg2-bin
+          git clone -q https://github.com/hampusborgos/country-flags fl
+          git -C fl checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
+          mkdir flags
+          for f in fl/svg/??.svg; do rsvg-convert -w 320 "$f" -o flags/$(basename "$f" .svg).png; done
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson -o world.json
+          cat > maps.py <<'EOF'
+          import json,math,sys
+          out=[]
+          for f in json.load(open(sys.argv[1],encoding='utf-8'))['features']:
+              code=f['properties'].get('ISO_A2_EH','')
+              g=f['geometry']
+              if len(code)!=2: continue
+              rings=[p[0] for p in (g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']])]
+              def area(r): return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(r,r[1:])))/2
+              big=max(rings,key=area); cx,cy=big[0]
+              wrap=lambda x: x-360 if x-cx>180 else x+360 if cx-x>180 else x
+              rings=[[(wrap(x),y) for x,y in r] for r in rings]
+              big=max(rings,key=area)
+              rings=[r for r in rings if area(r)>=area(big)*0.02 and abs(r[0][0]-cx)<30 and abs(r[0][1]-cy)<25]
+              k=math.cos(math.radians(cy))
+              pts=[[(x*k,-y) for x,y in r] for r in rings]
+              xs=[x for r in pts for x,y in r]; ys=[y for r in pts for x,y in r]
+              size=max(max(xs)-min(xs),max(ys)-min(ys))
+              ox=(min(xs)+max(xs)-size)/2; oy=(min(ys)+max(ys)-size)/2
+              out.append(code+'|'+';'.join(' '.join('%d,%d'%((x-ox)/size*1000,(y-oy)/size*1000) for x,y in r) for r in pts))
+          open(sys.argv[2],'w').write('\n'.join(out))
+
+          world=[]
+          for f in json.load(open(sys.argv[1],encoding='utf-8'))['features']:
+              code=f['properties'].get('ISO_A2_EH','')
+              g=f['geometry']
+              rings=[]
+              for p in (g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']]):
+                  pts=[]
+                  for x,y in p[0]:
+                      q='%d,%d'%((x+180)*10,(85-y)*10)
+                      if y>-58 and (not pts or pts[-1]!=q): pts.append(q)
+                  if len(pts)>3: rings.append(' '.join(pts))
+              if rings: world.append((code if len(code)==2 else '--')+'|'+';'.join(rings))
+          open(sys.argv[2].replace('maps','world'),'w').write('\n'.join(world))
+          EOF
+          python3 maps.py world.json maps.txt
+          cat > icon.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" rx="70" fill="#141A3D"/><path d="M128 30L210 64L204 170L128 228L52 170L46 64Z" fill="#6C5CFF"/><path d="M128 30L210 64L204 170L128 228Z" fill="#00D6B4"/><path d="M86 80h24v38h36V80h24v100h-24v-38h-36v38H86Z" fill="#fff"/></svg>
+          EOF
+          rsvg-convert icon.svg -o icon.png
+          cat > ico.py <<'EOF'
+          import struct
+          png=open('icon.png','rb').read()
+          open('hiwa.ico','wb').write(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(png),22)+png)
+          EOF
+          python3 ico.py
+          curl -fsSL --retry 3 https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi -o openvpn.msi
+          test $(stat -c %s openvpn.msi) -gt 3000000
+          cat > HiwaVPN.cs <<'EOF'
+          using System;
+          using System.Collections.Generic;
+          using System.Diagnostics;
+          using System.Drawing;
+          using System.IO;
+          using System.Linq;
+          using System.Net;
+          using System.Security.Principal;
+          using System.Text;
+          using System.Text.RegularExpressions;
+          using System.Threading;
+          using System.Threading.Tasks;
+          using System.Windows.Forms;
+          using Timer = System.Windows.Forms.Timer;
+
+          class HiwaVPN : Form
+          {
+              static readonly Color Teal = Color.FromArgb(0, 224, 164), Card = Color.FromArgb(18, 18, 25);
+              readonly TreeView tree = new TreeView();
+              readonly Label status = new Label();
+              readonly Button power = new Button(), refresh = new Button();
+              readonly Timer timeout = new Timer { Interval = 10000 };
+              List<string[]> servers = new List<string[]>(), queue = new List<string[]>();
+              Process vpn;
+              EventWaitHandle stopSignal;
+              int next, retries;
+              bool loading;
+              DateTime updated;
+              readonly Timer retry = new Timer { Interval = 15000 };
+
+              HiwaVPN()
+              {
+                  Text = "Hiwa VPN"; BackColor = Color.Black; ForeColor = Color.White;
+                  ClientSize = new Size(380, 700); Font = new Font("Segoe UI", 10);
+                  StartPosition = FormStartPosition.CenterScreen;
+                  tree.SetBounds(16, 382, 348, 266);
+                  tree.BackColor = Card; tree.ForeColor = Color.White; tree.BorderStyle = BorderStyle.None; tree.HideSelection = false;
+                  status.SetBounds(16, 290, 348, 64); status.TextAlign = ContentAlignment.MiddleCenter;
+                  Style(power, "CONNECT", 125, 55, 130, 130, Teal, Color.Black);
+                  power.Font = new Font("Segoe UI", 12, FontStyle.Bold);
+                  stage.SetBounds(0, 0, 380, 290);
+                  power.Visible = false;
+                  stage.Controls.Add(power);
+                  stage.Cursor = Cursors.Hand;
+                  stage.MouseClick += (s, e) => { if (Math.Pow(e.X - 190, 2) + Math.Pow(e.Y - 150, 2) < 75 * 75) Toggle(); };
+                  Controls.Add(stage);
+                  var circle = new System.Drawing.Drawing2D.GraphicsPath();
+                  circle.AddEllipse(0, 0, 130, 130);
+                  power.Region = new Region(circle);
+                  power.Visible = true;
+                  stage.Paint += (s, e) => DrawStage(e.Graphics);
+                  animation.Tick += (s, e) =>
+                  {
+                      if (timeout.Enabled || !power.Enabled)
+                      {
+                          if (!power.Enabled) target = 30;
+                          shown += shown < target ? Math.Min(2f, target - shown) : shown < 95 ? 0.06f : 0;
+                          power.Text = (int)shown + "%\nSTOP";
+                          stage.Invalidate();
+                      }
+                      else
+                      {
+                          shown = 0; target = 0;
+                          if (vpn != null)
+                          {
+                              string time = (DateTime.Now - since).ToString(@"hh\:mm\:ss") + "\nStop";
+                              if (power.Text != time) power.Text = time;
+                          }
+                          if (drawn != mapCode + (vpn != null)) { stage.Invalidate(); }
+                      }
+                  };
+                  animation.Start();
+                  Style(refresh, "Refresh servers", 16, 656, 348, 36, Card, Teal);
+                  Controls.Add(tree); Controls.Add(status);
+                  power.Click += (s, e) => Toggle();
+                  refresh.Click += async (s, e) => await LoadServers();
+                  timeout.Tick += (s, e) => TryNext();
+                  FormClosing += (s, e) => Stop("Not connected");
+                  Extras();
+                  Shown += async (s, e) => { await LoadServers(); if (File.Exists(AutoFile) && vpn == null && servers.Count > 0) Start(); };
+                  retry.Tick += async (s, e) => { retry.Stop(); await LoadServers(); };
+                  Activated += async (s, e) => { if (updated != DateTime.MinValue && vpn == null && (DateTime.Now - updated).TotalMinutes > 5) await LoadServers(); };
+              }
+
+          void DrawStage(Graphics g)
+              {
+                  drawn = mapCode + (vpn != null);
+                  g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                  g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                  var state = g.Save();
+                  g.TranslateTransform(0, 55);
+                  DrawWorld(g);
+                  g.Restore(state);
+                  bool connecting = timeout.Enabled || !power.Enabled, connected = vpn != null && !timeout.Enabled;
+                  Color main = connected ? Color.FromArgb(37, 244, 176) : connecting ? Color.FromArgb(255, 122, 217) : Color.FromArgb(37, 230, 255);
+                  var circle = new Rectangle(120, 80, 140, 140);
+                  using (var shade = new SolidBrush(Color.FromArgb(90, 0, 0, 0))) g.FillEllipse(shade, 130, 224, 120, 20);
+                  for (int i = 8; i > 0; i--)
+                      using (var glow = new Pen(Color.FromArgb(10, main), i * 4)) g.DrawEllipse(glow, circle);
+                  using (var glass = new System.Drawing.Drawing2D.LinearGradientBrush(circle,
+                      Color.FromArgb(120, 150, 205, 255), Color.FromArgb(170, 4, 10, 32), 90f))
+                      g.FillEllipse(glass, circle);
+                  using (var shine = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(142, 84, 96, 62),
+                      Color.FromArgb(120, Color.White), Color.FromArgb(5, Color.White), 90f))
+                      g.FillEllipse(shine, 142, 85, 96, 60);
+                  using (var rim = new System.Drawing.Drawing2D.LinearGradientBrush(circle, Color.White, main, 60f))
+                  using (var pen = new Pen(rim, 3.5f))
+                      g.DrawEllipse(pen, circle);
+                  Color[] colors = { Color.FromArgb(34, 242, 255), Color.FromArgb(77, 140, 255), Color.FromArgb(180, 92, 255),
+                      Color.FromArgb(255, 92, 200), Color.FromArgb(37, 244, 176) };
+                  for (int i = 0; !connected && i < 60; i++)
+                  {
+                      double angle = (i * 6 - 90) * Math.PI / 180;
+                      float x = 190 + (float)Math.Cos(angle) * 88, y = 150 + (float)Math.Sin(angle) * 88;
+                      bool lit = connected || connecting && i < shown * 0.6f;
+                      Color color = connected ? main : colors[i * 4 / 60];
+                      float size = lit ? 5 : 3;
+                      using (var brush = new SolidBrush(lit ? color : Color.FromArgb(90, 80, 110, 170)))
+                          g.FillEllipse(brush, x - size / 2, y - size / 2, size, size);
+                  }
+                  using (var font = new Font("Segoe UI", 16, FontStyle.Bold))
+                  using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                      g.DrawString(power.Text, font, Brushes.White, circle, format);
+              }
+
+              void DrawWorld(Graphics g)
+              {
+                  var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                  if (shapes == null)
+                  {
+                      shapes = new List<KeyValuePair<string, System.Drawing.Drawing2D.GraphicsPath>>();
+                      using (var reader = new StreamReader(assembly.GetManifestResourceStream("world.txt")))
+                          for (string line; (line = reader.ReadLine()) != null; )
+                          {
+                              var path = new System.Drawing.Drawing2D.GraphicsPath();
+                              foreach (var part in line.Substring(3).Split(';'))
+                                  path.AddPolygon(part.Split(' ').Select(point => point.Split(','))
+                                      .Select(xy => new PointF(int.Parse(xy[0]) * 0.101f, int.Parse(xy[1]) * 0.101f)).ToArray());
+                              shapes.Add(new KeyValuePair<string, System.Drawing.Drawing2D.GraphicsPath>(line.Substring(0, 2), path));
+                          }
+                  }
+                  g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                  using (var fill = new SolidBrush(Color.FromArgb(27, 72, 140)))
+                      foreach (var shape in shapes) { g.FillPath(fill, shape.Value); g.DrawPath(Pens.Black, shape.Value); }
+                  var flagStream = vpn == null || timeout.Enabled ? null : assembly.GetManifestResourceStream(mapCode.ToLower() + ".png");
+                  if (flagStream == null) return;
+                  using (var flag = Image.FromStream(flagStream))
+                      foreach (var shape in shapes.Where(x => x.Key == mapCode))
+                      {
+                          var box = shape.Value.GetBounds();
+                          g.SetClip(shape.Value);
+                          g.DrawImage(flag, box);
+                          g.ResetClip();
+                      }
+              }
+
+              void Toggle()
+              {
+                  if (!power.Enabled) return;
+                  if (vpn == null) Start(); else Stop("Not connected");
+              }
+
+              void Style(Button b, string text, int x, int y, int w, int h, Color back, Color fore)
+              {
+                  b.Text = text; b.SetBounds(x, y, w, h); b.BackColor = back; b.ForeColor = fore;
+                  b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; Controls.Add(b);
+              }
+
+              static string Download(string url)
+              {
+                  using (var web = new WebClient { Encoding = Encoding.UTF8 }) return web.DownloadString(url);
+              }
+
+              static double Rank(string[] p)
+              {
+                  double speed, ping;
+                  double.TryParse(p[4], out speed);
+                  if (!double.TryParse(p[3], out ping)) ping = 500;
+                  return speed / (ping + 50);
+              }
+
+              async Task LoadServers()
+              {
+                  if (loading) return;
+                  loading = true;
+                  retry.Stop();
+                  if (vpn == null) status.Text = "Loading servers...";
+                  string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.csv");
+                  string csv = null;
+                  // Show the saved list at once, while a fresh one downloads.
+                  try { if (servers.Count == 0 && File.Exists(cache)) Fill(File.ReadAllText(cache)); }
+                  catch (Exception) { }
+                  csv = await Race();
+                  if (csv != null) { var ignored = Task.Run(() => ReadSources()); }
+                  else if (await Task.Run(() => ReadSources())) csv = await Race();
+                  loading = false;
+                  if (csv != null)
+                  {
+                      updated = DateTime.Now;
+                      var later = Task.Delay(1500).ContinueWith(t => { if (!IsDisposed) BeginInvoke((Action)Scan); });
+                      try { File.WriteAllText(cache, csv); } catch (Exception) { }
+                      Fill(csv);
+                  }
+                  else if (retries++ < 3) retry.Start();
+                  if (vpn == null) status.Text = servers.Count == 0 ? "Could not load servers" : "Not connected";
+              }
+
+              static readonly string SourcesFile = Path.Combine(
+                  Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.sources.txt");
+
+              static bool ReadSources()
+              {
+                  foreach (var place in new[] { "https://raw.githubusercontent.com/programmer6990/MyVPN/main/sources.txt",
+                      "https://cdn.jsdelivr.net/gh/programmer6990/MyVPN@main/sources.txt" })
+                  {
+                      try { File.WriteAllText(SourcesFile, Download(place)); return true; }
+                      catch (Exception) { }
+                  }
+                  return false;
+              }
+
+              // Asks every source at once and takes the first good list, within 25 seconds.
+              static async Task<string> Race()
+              {
+                  var sources = new List<string> {
+                      "https://www.vpngate.net/api/iphone/",
+                      "https://cdn.jsdelivr.net/gh/AbolDev/vpngate-mirror@main/vpngate.csv",
+                      "https://raw.githubusercontent.com/thihabobo/vpngate-cache/main/servers.csv",
+                      "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv",
+                      "https://cdn.jsdelivr.net/gh/thihabobo/vpngate-cache@main/servers.csv" };
+                  try { sources.AddRange(File.ReadAllLines(SourcesFile).Select(l => l.Trim()).Where(l => l.StartsWith("https://"))); }
+                  catch (Exception) { }
+                  var tasks = sources.Distinct().Select(url => Task.Run(() => Download(url))).ToList();
+                  var deadline = Task.Delay(25000);
+                  while (tasks.Count > 0)
+                  {
+                      var finished = await Task.WhenAny(tasks.Cast<Task>().Concat(new[] { deadline }));
+                      if (finished == deadline) break;
+                      var task = (Task<string>)finished;
+                      tasks.Remove(task);
+                      if (task.Status == TaskStatus.RanToCompletion && task.Result.Contains("OpenVPN_ConfigData"))
+                      {
+                          await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(3000));
+                          return task.Result + "\n" + string.Join("\n",
+                              tasks.Where(t => t.Status == TaskStatus.RanToCompletion).Select(t => t.Result));
+                      }
+                  }
+                  return null;
+              }
+
+              void Fill(string csv)
+              {
+                  servers = csv.Split('\n').Select(l => l.Trim().Split(','))
+                      .Where(p => p.Length >= 15 && !p[0].StartsWith("#") && !p[0].StartsWith("*"))
+                      .GroupBy(p => p[1]).Select(g => g.First()).OrderByDescending(Rank).ToList();
+                  BuildTree();
+              }
+
+              bool Works(string[] p) { long ms; return !alive.TryGetValue(p[1], out ms) || ms >= 0; }
+
+              void BuildTree()
+              {
+                  tree.Nodes.Clear();
+                  tree.Nodes.Add("Smart Location (fastest)");
+                  var fav = Favorites();
+                  foreach (var p in servers.Where(x => fav.Contains(x[1])))
+                      tree.Nodes.Add("\u2605 " + p[5] + "  " + p[1]).Tag = new List<string[]> { p };
+                  foreach (var country in servers.Where(Works).GroupBy(p => p[5]).OrderBy(g => g.Key))
+                  {
+                      var node = tree.Nodes.Add(country.Key + "  (" + country.Count() + ")");
+                      node.Tag = country.ToList();
+                      foreach (var p in country.Take(10))
+                      {
+                          double speed; double.TryParse(p[4], out speed);
+                          node.Nodes.Add(p[1] + "   " + p[3] + " ms   " + (int)(speed / 1000000) + " Mbps").Tag = new List<string[]> { p };
+                      }
+                  }
+              }
+
+              static string FindOpenVpn()
+              {
+                  string path = Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432")
+                      ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"OpenVPN\bin\openvpn.exe");
+                  return File.Exists(path) ? path : null;
+              }
+
+              // The server configs come from strangers and OpenVPN runs as administrator,
+              // so only harmless directives and certificate blocks are kept.
+              static string Clean(string config)
+              {
+                  var safe = new Regex(@"^(client|dev tun|proto (tcp|udp)|remote [\w.\-]+ \d+|cipher [\w\-]+|auth [\w\-]+|resolv-retry \w+|nobind|persist-key|persist-tun)$");
+                  var result = new StringBuilder();
+                  string block = null;
+                  foreach (var raw in config.Split('\n'))
+                  {
+                      string line = raw.Trim();
+                      if (block != null) { result.AppendLine(line); if (line == "</" + block + ">") block = null; }
+                      else if (line == "<ca>" || line == "<cert>" || line == "<key>") { block = line.Trim('<', '>'); result.AppendLine(line); }
+                      else if (safe.IsMatch(line)) result.AppendLine(line);
+                  }
+                  return result.ToString();
+              }
+
+              static readonly string LastFile = Path.Combine(
+                  Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.last.txt");
+              int generation;
+              string wanted;
+              readonly Dictionary<string, long> alive = new Dictionary<string, long>();
+              readonly NotifyIcon tray = new NotifyIcon();
+              readonly Label meter = new Label();
+              readonly Timer second = new Timer { Interval = 1000 };
+              long lastBytes = -1, startBytes;
+              static readonly string Data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+              static readonly string FavFile = Path.Combine(Data, "HiwaVPN.fav.txt"), LangFile = Path.Combine(Data, "HiwaVPN.lang.txt"),
+                  AutoFile = Path.Combine(Data, "HiwaVPN.auto");
+              static readonly string[][] Words = {
+                  new[] {"Not connected", "وصل نیست", "پەیوەست نییە"},
+                  new[] {"Connected", "وصل شد", "پەیوەست بوو"},
+                  new[] {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
+                  new[] {"Testing servers...", "در حال تست سرورها...", "تاقیکردنەوەی سێرڤەرەکان..."},
+                  new[] {"Trying next server...", "امتحان سرور بعدی...", "سێرڤەری داهاتوو..."},
+                  new[] {"Loading servers...", "دریافت سرورها...", "هێنانی سێرڤەرەکان..."},
+                  new[] {"Could not load servers", "سرورها دریافت نشد", "سێرڤەرەکان نەهاتن"},
+                  new[] {"Using saved servers", "لیست ذخیره‌شده", "لیستی پاشەکەوتکراو"},
+                  new[] {"No server responded. Try another country", "سروری پاسخ نداد. کشور دیگری را امتحان کنید", "هیچ سێرڤەرێک وەڵامی نەدایەوە"}
+              };
+
+              static HashSet<string> Favorites()
+              {
+                  return new HashSet<string>(File.Exists(FavFile) ? File.ReadAllLines(FavFile) : new string[0]);
+              }
+
+              void Extras()
+              {
+                  int lang = 0;
+                  if (File.Exists(LangFile)) int.TryParse(File.ReadAllText(LangFile), out lang);
+                  status.TextChanged += (s, e) =>
+                  {
+                      var parts = status.Text.Split(new[] { '\n' }, 2);
+                      var word = Words.FirstOrDefault(w => w.Contains(parts[0]));
+                      if (word != null && word[lang] != parts[0])
+                          status.Text = word[lang] + (parts.Length > 1 ? "\n" + parts[1] : "");
+                  };
+                  var language = new Button();
+                  Style(language, new[] { "English", "فارسی", "کوردی" }[lang], 8, 8, 80, 28, Card, Teal);
+                  var choices = new ContextMenuStrip();
+                  string[] names = { "English", "فارسی", "کوردی" };
+                  for (int n = 0; n < names.Length; n++)
+                  {
+                      int chosen = n;
+                      var item = new ToolStripMenuItem(names[n]) { Checked = n == lang };
+                      item.Click += (s, e) =>
+                      {
+                          lang = chosen;
+                          File.WriteAllText(LangFile, lang.ToString());
+                          language.Text = names[lang];
+                          foreach (ToolStripMenuItem other in choices.Items) other.Checked = other == item;
+                          if (vpn == null) status.Text = "Not connected";
+                      };
+                      choices.Items.Add(item);
+                  }
+                  language.Click += (s, e) => choices.Show(language, 0, language.Height);
+                  var auto = new CheckBox { Text = "Auto connect", Checked = File.Exists(AutoFile), AutoSize = true, Location = new Point(264, 10) };
+                  auto.CheckedChanged += (s, e) => { if (auto.Checked) File.WriteAllText(AutoFile, "1"); else File.Delete(AutoFile); };
+                  Controls.Add(auto);
+                  language.BringToFront(); auto.BringToFront();
+
+                  meter.SetBounds(16, 356, 348, 22); meter.TextAlign = ContentAlignment.MiddleCenter; meter.ForeColor = Color.Gray;
+                  Controls.Add(meter); meter.BringToFront();
+                  second.Tick += (s, e) => Meter();
+                  second.Start();
+
+                  tree.NodeMouseClick += (s, e) =>
+                  {
+                      var list = e.Node.Tag as List<string[]>;
+                      if (e.Button != MouseButtons.Right || list == null || list.Count != 1) return;
+                      var fav = Favorites();
+                      if (!fav.Add(list[0][1])) fav.Remove(list[0][1]);
+                      File.WriteAllLines(FavFile, fav.ToArray());
+                      Fill(string.Join("\n", servers.Select(p => string.Join(",", p))));
+                  };
+
+                  Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                  tray.Icon = Icon; tray.Text = "Hiwa VPN"; tray.Visible = true;
+                  var menu = new ContextMenuStrip();
+                  menu.Items.Add("Connect / Disconnect", null, (s, e) => Toggle());
+                  menu.Items.Add("Exit", null, (s, e) => Close());
+                  tray.ContextMenuStrip = menu;
+                  Action show = () => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+                  tray.DoubleClick += (s, e) => show();
+                  Resize += (s, e) => { if (WindowState == FormWindowState.Minimized) Hide(); };
+                  FormClosed += (s, e) => tray.Dispose();
+              }
+
+              void Meter()
+              {
+                  var adapter = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
+                      n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                      && Regex.IsMatch(n.Description, "TAP-Windows|Wintun|OpenVPN", RegexOptions.IgnoreCase));
+                  if (vpn == null || timeout.Enabled || adapter == null) { meter.Text = ""; lastBytes = -1; return; }
+                  var stats = adapter.GetIPv4Statistics();
+                  long bytes = stats.BytesReceived + stats.BytesSent;
+                  if (lastBytes < 0) startBytes = bytes;
+                  else meter.Text = string.Format("{0:0} KB/s  -  {1:0.0} MB used", (bytes - lastBytes) / 1024.0, (bytes - startBytes) / 1048576.0);
+                  lastBytes = bytes;
+              }
+              string mapCode = "", drawn = "";
+              float shown, target;
+              DateTime since;
+              readonly Stage world = new Stage();
+              List<KeyValuePair<string, System.Drawing.Drawing2D.GraphicsPath>> shapes;
+              readonly Stage stage = new Stage();
+              readonly Timer animation = new Timer { Interval = 30 };
+
+              // First run: install the official OpenVPN package that is packed inside this program.
+              async Task<bool> InstallOpenVpn()
+              {
+                  var package = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("openvpn.msi");
+                  if (package == null) { status.Text = "Install OpenVPN Community first"; return false; }
+                  power.Enabled = false;
+                  status.Text = "Installing OpenVPN (first time only)...";
+                  try
+                  {
+                      string file = Path.Combine(Path.GetTempPath(), "hiwa-openvpn.msi");
+                      using (package)
+                      using (var target = File.Create(file)) package.CopyTo(target);
+                      await Task.Run(() => Process.Start("msiexec.exe", "/i \"" + file + "\" /passive /norestart").WaitForExit());
+                  }
+                  catch (Exception ex) { status.Text = "Install failed: " + ex.Message; }
+                  power.Enabled = true;
+                  if (FindOpenVpn() != null) return true;
+                  status.Text = "OpenVPN was not installed";
+                  return false;
+              }
+
+          async void Start()
+              {
+                  if (FindOpenVpn() == null && !await InstallOpenVpn()) return;
+                  var picked = tree.SelectedNode == null ? null : tree.SelectedNode.Tag as List<string[]>;
+                  var mine = picked ?? new List<string[]>();
+                  var test = mine.Concat(servers.Where(p => !mine.Contains(p)).Take(60)).ToList();
+                  if (test.Count == 0) { status.Text = "No servers yet. Click Refresh"; return; }
+                  int ticket = ++generation;
+                  power.Enabled = false;
+                  power.Text = "...";
+                  shown = 0;
+                  status.Text = "Testing servers...";
+                  var running = test.ToDictionary(p => Probe(p), p => p);
+                  var good = new List<string[]>();
+                  var spare = new List<string[]>();
+                  var deadline = Task.Delay(4500);
+                  while (running.Count > 0 && !(mine.Count > 0 ? good.Count >= Math.Min(3, mine.Count) && spare.Count >= 3 : spare.Count >= 5))
+                  {
+                      var finished = await Task.WhenAny(running.Keys.Cast<Task>().Concat(new[] { deadline }));
+                      if (finished == deadline) break;
+                      var task = (Task<long>)finished;
+                      var server = running[task];
+                      running.Remove(task);
+                      alive[server[1]] = task.Result;
+                      if (task.Result >= 0) (mine.Contains(server) ? good : spare).Add(server);
+                  }
+                  power.Enabled = true;
+                  if (ticket != generation) return;
+                  queue = good.Concat(spare).ToList();
+                  if (queue.Count == 0) queue = test;
+                  wanted = mine.Count > 0 ? mine[0][5] : null;
+                  string last = File.Exists(LastFile) ? File.ReadAllText(LastFile) : "";
+                  var before = mine.Count == 0 ? queue.FirstOrDefault(p => p[1] == last) : null;
+                  if (before != null) { queue.Remove(before); queue.Insert(0, before); }
+                  next = 0;
+                  TryNext();
+              }
+
+          // Sends the first OpenVPN packet: only a working server answers it. Returns ms, or -1.
+              static async Task<long> Probe(string[] p)
+              {
+                  try
+                  {
+                      string config = Encoding.UTF8.GetString(Convert.FromBase64String(p[p.Length - 1]));
+                      var m = Regex.Match(config, @"^remote (\S+) (\d+)", RegexOptions.Multiline);
+                      if (!m.Success) return -1;
+                      string host = m.Groups[1].Value;
+                      int port = int.Parse(m.Groups[2].Value);
+                      bool tcp = config.Contains("proto tcp");
+                      var work = Task.Run(() =>
+                      {
+                          var hello = new byte[14];
+                          Array.Copy(Guid.NewGuid().ToByteArray(), 0, hello, 1, 8);
+                          hello[0] = 0x38;
+                          var watch = Stopwatch.StartNew();
+                          if (tcp)
+                              using (var client = new System.Net.Sockets.TcpClient())
+                              {
+                                  if (!client.ConnectAsync(host, port).Wait(1800)) return -1L;
+                                  var stream = client.GetStream();
+                                  stream.ReadTimeout = 1800;
+                                  var framed = new byte[16];
+                                  framed[1] = 14;
+                                  Array.Copy(hello, 0, framed, 2, 14);
+                                  stream.Write(framed, 0, 16);
+                                  stream.ReadByte(); stream.ReadByte();
+                                  if (stream.ReadByte() >> 3 != 8) return -1L;
+                              }
+                          else
+                              using (var udp = new System.Net.Sockets.UdpClient())
+                              {
+                                  udp.Client.ReceiveTimeout = 1800;
+                                  udp.Connect(host, port);
+                                  udp.Send(hello, 14);
+                                  var from = new IPEndPoint(IPAddress.Any, 0);
+                                  var reply = udp.Receive(ref from);
+                                  if (reply.Length == 0 || reply[0] >> 3 != 8) return -1L;
+                              }
+                          return watch.ElapsedMilliseconds;
+                      });
+                      return await work;
+                  }
+                  catch (Exception) { return -1; }
+              }
+
+              // Checks every server in the background and removes the broken ones from the list.
+              async void Scan()
+              {
+                  if (vpn != null) return;
+                  var gate = new SemaphoreSlim(24);
+                  await Task.WhenAll(servers.ToList().Select(async p =>
+                  {
+                      await gate.WaitAsync();
+                      long ms = await Probe(p);
+                      gate.Release();
+                      if (vpn == null) alive[p[1]] = ms;
+                  }));
+                  if (vpn == null && power.Enabled) BuildTree();
+              }
+
+              void TryNext()
+              {
+                  Stop("Connecting...");
+                  if (next >= queue.Count || next >= 8)
+                  {
+                      status.Text = "Connection failed";
+                      if (MessageBox.Show("No server responded.", "Hiwa VPN", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry) Start();
+                      return;
+                  }
+                  var p = queue[next++];
+                  try
+                  {
+                      string file = Path.Combine(Path.GetTempPath(), "hiwa.ovpn");
+                      File.WriteAllText(file, Clean(Encoding.UTF8.GetString(Convert.FromBase64String(p[p.Length - 1]))));
+                      string signal = "HiwaVPN" + Guid.NewGuid().ToString("N");
+                      stopSignal = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+                      var process = new Process();
+                      process.StartInfo = new ProcessStartInfo(FindOpenVpn(), "--config \"" + file + "\" --service " + signal + " 0"
+                          + " --data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC --tls-cert-profile insecure --block-outside-dns --connect-timeout 6 --connect-retry-max 1")
+                          { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                      process.OutputDataReceived += (s, e) =>
+                      {
+                          string log = e.Data ?? "";
+                          int stageReached = log.Contains("PUSH: Received") ? 85 : log.Contains("Peer Connection Initiated") ? 70
+                              : log.Contains("TLS: Initial packet") ? 55 : log.Contains("link remote") ? 45 : 0;
+                          if (stageReached > 0 && !IsDisposed)
+                              BeginInvoke((Action)(() => { if (vpn == process) target = Math.Max(target, stageReached); }));
+                          if (e.Data != null && e.Data.Contains("Initialization Sequence Completed") && !IsDisposed)
+                              BeginInvoke((Action)(() => Connected(process, p)));
+                      };
+                      process.EnableRaisingEvents = true;
+                      process.Exited += (s, e) => { if (!IsDisposed) BeginInvoke((Action)(() => { if (vpn == process) TryNext(); })); };
+                      process.Start();
+                      process.BeginOutputReadLine();
+                      vpn = process;
+                      power.Text = "STOP"; power.BackColor = Color.Orange;
+                      status.Text = "Connecting to " + p[5] + "\n" + p[1] + " (server " + next + ")";
+                      timeout.Start();
+                      if (wanted != null && p[5] != wanted) status.Text = "Country unavailable, using the fastest\n" + p[5];
+                      if (next > 1) { shown = 0; target = 0; }  // a new server starts from zero
+                      target = Math.Max(target, 35);
+                  }
+                  catch (Exception ex) { Stop("Error: " + ex.Message); }
+              }
+
+              async void Connected(Process process, string[] p)
+              {
+                  if (vpn != process) return;
+                  timeout.Stop();
+                  next = 0;
+                  since = DateTime.Now;
+                  mapCode = p[6];
+                  try { File.WriteAllText(LastFile, p[1]); } catch (Exception) { }
+                  power.Text = "DISCONNECT"; power.BackColor = Teal;
+                  status.Text = "Connected\n" + p[5] + " - " + p[1];
+                  try
+                  {
+                      string json = await Task.Run(() => { Thread.Sleep(2000); return Download("https://ipwho.is/"); });
+                      Func<string, string> get = k => Regex.Match(json, "\"" + k + "\":\\s*\"([^\"]*)\"").Groups[1].Value;
+                      if (vpn == process) mapCode = get("country_code");
+                      if (vpn == process) status.Text = "Connected\n" + get("city") + ", " + get("country") + "\nIP " + get("ip");
+                  }
+                  catch (Exception) { }
+              }
+
+              void Stop(string message)
+              {
+                  timeout.Stop();
+                  if (vpn != null)
+                  {
+                      try { stopSignal.Set(); if (!vpn.WaitForExit(4000)) vpn.Kill(); } catch (Exception) { }
+                      vpn = null;
+                  }
+                  power.Text = "CONNECT"; power.BackColor = Teal; status.Text = message;
+              }
+
+              [STAThread]
+              static void Main()
+              {
+                  if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+                  {
+                      try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); }
+                      catch (Exception) { }
+                      return;
+                  }
+                  ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                  Application.EnableVisualStyles();
+                  Application.Run(new HiwaVPN());
+              }
+          }
+
+          class Stage : Panel
+          {
+              public Stage() { DoubleBuffered = true; }
+          }
+          EOF
+          R=$(for f in flags/*.png; do printf -- '-resource:%s,%s ' $f $(basename $f); done)
+          mcs -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi $R HiwaVPN.cs
+      - name: Publish
+        run: |
+          gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2)." --latest=false || true
+          gh release upload windows HiwaVPN.exe --repo $GITHUB_REPOSITORY --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
