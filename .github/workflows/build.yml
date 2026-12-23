@@ -207,6 +207,8 @@ jobs:
               TextView status, location;
               TextView dl, ul, total, autoText;
               ImageView flag;
+              LinearLayout stats;
+              int color = 0xFF6C8CFF;
               View dot;
               Map<String, List<String[]>> servers = new TreeMap<>();
               SharedPreferences prefs;
@@ -413,37 +415,31 @@ jobs:
                   super.onCreate(s);
                   prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
                   getWindow().setStatusBarColor(0xFF0B0F1A);
-                  getWindow().setNavigationBarColor(0xFF121726);
+                  getWindow().setNavigationBarColor(0xFF0B0F1A);
                   LinearLayout screen = new LinearLayout(this);
                   screen.setOrientation(LinearLayout.VERTICAL);
-                  screen.setBackgroundColor(0xFF0B0F1A);
+                  screen.setBackground(shape(0, 0xFF0B0F1A, 0xFF101629));
                   screen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-                  ScrollView scroll = new ScrollView(this);
-                  screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-                  LinearLayout root = column(scroll, new ViewGroup.LayoutParams(-1, -2));
 
                   FrameLayout header = new FrameLayout(this);
-                  root.addView(header, box(-1, dp(60), 6, 16));
+                  screen.addView(header, box(-1, dp(56), 6, 18));
                   TextView title = new TextView(this);
                   android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN");
                   name.setSpan(new android.text.style.ForegroundColorSpan(0xFF6C8CFF), 5, 8, 0);
                   title.setText(name);
-                  title.setTextSize(23);
+                  title.setTextSize(22);
                   title.setTypeface(null, 1);
                   title.setTextColor(Color.WHITE);
                   title.setGravity(Gravity.CENTER);
                   header.addView(title, new FrameLayout.LayoutParams(-1, -1));
-                  TextView language = new TextView(this);
-                  language.setText(new String[]{"EN", "فا", "کو"}[prefs.getInt("lang", 0)]);
-                  language.setTextColor(Color.WHITE);
-                  language.setTextSize(13);
-                  language.setGravity(Gravity.CENTER);
-                  language.setBackground(panel(20));
-                  language.setPadding(dp(12), dp(8), dp(12), dp(8));
-                  icon(language, R.drawable.ic_globe, false);
-                  language.setOnClickListener(v -> chooseLanguage());
-                  header.addView(language, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+                  ImageView gear = new ImageView(this);
+                  gear.setImageResource(R.drawable.ic_gear);
+                  gear.setBackground(panel(22));
+                  gear.setPadding(dp(10), dp(10), dp(10), dp(10));
+                  gear.setOnClickListener(v -> settings());
+                  header.addView(gear, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END | Gravity.CENTER_VERTICAL));
 
+                  screen.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
                   FrameLayout hero = new FrameLayout(this);
                   backdrop = new View(this) {
                       protected void onDraw(Canvas c) { drawWorld(c, getWidth(), getHeight()); }
@@ -454,63 +450,44 @@ jobs:
                   };
                   ring.setOnClickListener(v -> toggle());
                   ring.setOnTouchListener((v, e) -> {
-                      float size = e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE ? 0.94f : 1f;
-                      v.animate().scaleX(size).scaleY(size).setDuration(90).start();
+                      float size = e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE ? 0.93f : 1f;
+                      v.animate().scaleX(size).scaleY(size).setDuration(140)
+                          .setInterpolator(new android.view.animation.OvershootInterpolator());
                       return false;
                   });
-                  hero.addView(ring, new FrameLayout.LayoutParams(dp(208), dp(208), Gravity.CENTER));
-                  root.addView(hero, box(-1, dp(236), 0, 0));
+                  hero.addView(ring, new FrameLayout.LayoutParams(dp(244), dp(244), Gravity.CENTER));
+                  screen.addView(hero, box(-1, dp(290), 0, 0));
 
                   LinearLayout pill = new LinearLayout(this);
                   pill.setGravity(Gravity.CENTER);
-                  root.addView(pill, box(-1, -2, 2, 24));
+                  screen.addView(pill, box(-1, -2, 8, 28));
                   dot = new View(this);
                   LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(dp(9), dp(9));
                   d.rightMargin = dp(9);
                   pill.addView(dot, d);
-                  status = label(pill, "", 16, 0);
+                  status = label(pill, "", 17, 0);
+                  screen.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
 
-                  LinearLayout place = bar(root, 14);
-                  flag = new ImageView(this);
-                  place.addView(flag, new LinearLayout.LayoutParams(dp(46), dp(32)));
-                  location = label(place, "", 17, 1);
-                  TextView arrow = label(place, "\u203A", 28, 0);
-                  arrow.setTextColor(0xFF8B94AB);
-                  place.setOnClickListener(v -> pick());
-
-                  LinearLayout stats = bar(root, 10);
+                  stats = new LinearLayout(this);
+                  screen.addView(stats, box(-1, -2, 0, 14));
                   dl = label(stats, "", 16, 1);
                   ul = label(stats, "", 16, 1);
                   total = label(stats, "", 16, 1);
                   icon(dl, R.drawable.ic_down, true);
                   icon(ul, R.drawable.ic_up, true);
                   icon(total, R.drawable.ic_data, true);
+                  stats.setAlpha(0);
                   meters(0, 0, 0);
 
-                  LinearLayout pair = new LinearLayout(this);
-                  root.addView(pair, box(-1, -2, 10, 8));
-                  half(pair, R.drawable.ic_star, "Favorites", () -> showFavorites());
-                  half(pair, R.drawable.ic_clock, "Recent", () -> showRecent());
-
-                  LinearLayout auto = bar(root, 10);
-                  ((LinearLayout.LayoutParams) auto.getLayoutParams()).bottomMargin = dp(14);
-                  autoText = label(auto, "", 15, 1);
-                  autoText.setText(two(tr("Auto connect"), tr("Connect when the app opens")));
-                  autoText.setGravity(Gravity.START);
-                  icon(autoText, R.drawable.ic_bolt, false);
-                  Switch toggleAuto = new Switch(this);
-                  toggleAuto.setChecked(prefs.getBoolean("auto", false));
-                  toggleAuto.setOnCheckedChangeListener((view, on) -> prefs.edit().putBoolean("auto", on).apply());
-                  auto.addView(toggleAuto);
-
-                  LinearLayout nav = new LinearLayout(this);
-                  nav.setBackgroundColor(0xFF121726);
-                  nav.setPadding(0, dp(10), 0, dp(8));
-                  screen.addView(nav);
-                  item(nav, R.drawable.ic_gear, "Settings", () -> settings());
-                  item(nav, R.drawable.ic_star, "Favorites", () -> showFavorites());
-                  item(nav, R.drawable.ic_chart, "Statistics", () -> statistics());
-                  item(nav, R.drawable.ic_refresh, "Update", () -> { load(); checkUpdate(); });
+                  LinearLayout place = bar(screen, 16);
+                  place.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  ((LinearLayout.LayoutParams) place.getLayoutParams()).bottomMargin = dp(18);
+                  flag = new ImageView(this);
+                  place.addView(flag, new LinearLayout.LayoutParams(dp(46), dp(32)));
+                  location = label(place, "", 17, 1);
+                  TextView arrow = label(place, "\u203A", 28, 0);
+                  arrow.setTextColor(0xFF8B94AB);
+                  place.setOnClickListener(v -> pick());
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
                       public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
@@ -529,6 +506,8 @@ jobs:
                       return in;
                   });
                   setContentView(screen);
+                  screen.setAlpha(0);
+                  screen.animate().alpha(1).setDuration(450);
                   paint(0, "Not connected");
                   cards();
 
@@ -536,25 +515,6 @@ jobs:
                   VpnStatus.addByteCountListener(bytes);
                   bindService(new Intent(this, OpenVPNService.class).setAction(OpenVPNService.START_SERVICE), connection, BIND_AUTO_CREATE);
                   if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
-              }
-
-              void half(LinearLayout row, int image, String value, Runnable action) {
-                  LinearLayout box = new LinearLayout(this);
-                  box.setGravity(Gravity.CENTER);
-                  box.setBackground(panel(16));
-                  box.setPadding(0, dp(13), 0, dp(13));
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-                  lp.setMargins(dp(6), 0, dp(6), 0);
-                  row.addView(box, lp);
-                  icon(label(box, tr(value), 14, 0), image, false);
-                  box.setOnClickListener(v -> action.run());
-              }
-
-              void item(LinearLayout nav, int image, String value, Runnable action) {
-                  TextView t = label(nav, tr(value), 11, 1);
-                  t.setTextColor(0xFF8B94AB);
-                  icon(t, image, true);
-                  t.setOnClickListener(v -> action.run());
               }
 
               void meters(double down, double up, double used) {
@@ -640,7 +600,7 @@ jobs:
                       .show();
               }
 
-              // Settings as a sheet of cards that slides up from the bottom.
+              // Everything that is not needed on the main screen, on one sheet.
               void settings() {
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
@@ -648,12 +608,21 @@ jobs:
                   box.setBackground(panel(26));
                   box.setPadding(0, dp(8), 0, dp(22));
                   text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
-                  setting(box, sheet, "\uD83C\uDF10", "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
-                  setting(box, sheet, "\uD83D\uDCF1", "Skip apps",
+                  boolean auto = prefs.getBoolean("auto", false);
+                  setting(box, sheet, R.drawable.ic_star, "Favorites", "", () -> showFavorites());
+                  setting(box, sheet, R.drawable.ic_clock, "Recent", "", () -> showRecent());
+                  setting(box, sheet, R.drawable.ic_bolt, "Auto connect", tr(auto ? "On" : "Off"),
+                      () -> { prefs.edit().putBoolean("auto", !auto).apply(); settings(); });
+                  setting(box, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
+                  setting(box, sheet, R.drawable.ic_data, "Skip apps",
                       String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
-                  setting(box, sheet, "\uD83D\uDD12", "Kill Switch", tr("Set in Android settings"), () -> killSwitch());
+                  setting(box, sheet, R.drawable.ic_up, "Kill Switch", "", () -> killSwitch());
+                  setting(box, sheet, R.drawable.ic_chart, "Statistics", "", () -> statistics());
+                  setting(box, sheet, R.drawable.ic_refresh, "Update", "", () -> { load(); checkUpdate(); });
                   text(box, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
-                  sheet.setContentView(box);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(box);
+                  sheet.setContentView(scroll);
                   android.view.Window window = sheet.getWindow();
                   window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
                   window.setGravity(Gravity.BOTTOM);
@@ -661,13 +630,12 @@ jobs:
                   window.setLayout(-1, -2);
               }
 
-              void setting(LinearLayout box, Dialog sheet, String icon, String name, String value, Runnable action) {
-                  LinearLayout row = bar(box, 10);
-                  label(row, icon, 24, 0);
-                  TextView words = label(row, tr(name) + "\n" + value, 16, 1);
+              void setting(LinearLayout box, Dialog sheet, int image, String name, String value, Runnable action) {
+                  LinearLayout row = bar(box, 8);
+                  TextView words = label(row, tr(name), 16, 1);
                   words.setGravity(Gravity.START);
-                  words.setPadding(dp(14), 0, 0, 0);
-                  label(row, "\u203A", 26, 0);
+                  icon(words, image, false);
+                  label(row, value + "  \u203A", 15, 0).setTextColor(0xFF8B94AB);
                   row.setOnClickListener(v -> { sheet.dismiss(); action.run(); });
               }
 
@@ -721,7 +689,7 @@ jobs:
                   float fit = width / (float) dp(232);
                   c.scale(fit, fit);
                   float m = dp(116), r = dp(78);
-                  int main = state == 2 ? 0xFF2ED3A0 : state == 1 ? 0xFFFFC15A : 0xFF6C8CFF;
+                  int main = color;
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                   p.setShader(new RadialGradient(m, m + dp(92), dp(80), 0x99000000, 0, Shader.TileMode.CLAMP));
                   c.save();
@@ -825,6 +793,11 @@ jobs:
               void paint(int state, String message) {
                   active = state > 0;
                   this.state = state;
+                  android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofArgb(color,
+                      state == 2 ? 0xFF2ED3A0 : state == 1 ? 0xFFFFC15A : 0xFF6C8CFF);
+                  fade.addUpdateListener(v -> { color = (int) v.getAnimatedValue(); ring.invalidate(); });
+                  fade.setDuration(500).start();
+                  stats.animate().alpha(state == 2 ? 1 : 0).setDuration(400);
                   if (state != 1) { shown = 0; target = 0; }
                   if (state == 0) { since = 0; if (prefs != null) prefs.edit().remove("since").apply(); }
                   if (state == 2 && since == 0) {
@@ -899,6 +872,8 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"On", "روشن", "کارا"},
+                  {"Off", "خاموش", "ناکارا"},
                   {"Country unavailable, using the fastest: ", "کشور در دسترس نبود؛ سریع‌ترین: ", "وڵاتەکە بەردەست نەبوو؛ خێراترین: "},
                   {"Connection failed", "اتصال ناموفق بود", "پەیوەستبوون سەرکەوتوو نەبوو"},
                   {"Cancel", "لغو", "پاشگەزبوونەوە"},
