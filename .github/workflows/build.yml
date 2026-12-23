@@ -154,16 +154,17 @@ jobs:
 
           public class MainActivity extends Activity {
               IOpenVPNServiceInternal engine;
-              TextView status, location, recent1, recent2;
-              ImageView power;
+              TextView status, location;
+              TextView dl, ul, total, autoText;
+              ImageView flag;
+              View dot;
               Map<String, List<String[]>> servers = new TreeMap<>();
               SharedPreferences prefs;
               String selected;
               boolean active;
               int attempt = 0, tries = 0;
               boolean wanted, loading, toggleAsked, autoDone, updateShown;
-              TextView speed;
-              long lastBytes, lastTime, used;
+                  long lastBytes, lastTime, used;
               int waits;
               View ring, backdrop;
               int state;
@@ -213,8 +214,8 @@ jobs:
               };
 
               final VpnStatus.ByteCountListener bytes = (in, out, diffIn, diffOut) -> runOnUiThread(() -> {
-                  if (speed != null && state == 2) speed.setText(String.format(Locale.US, "%.0f KB/s  \u2022  %.1f MB used",
-                      (diffIn + diffOut) / 1024.0 / OpenVPNManagement.mBytecountInterval, (in + out) / 1048576.0));
+                  if (dl != null && state == 2) meters(diffIn / 1024.0 / OpenVPNManagement.mBytecountInterval,
+                      diffOut / 1024.0 / OpenVPNManagement.mBytecountInterval, (in + out) / 1048576.0);
               });
 
               void startEngine(String config) throws Exception {
@@ -300,59 +301,137 @@ jobs:
                   return t;
               }
 
+
+              GradientDrawable panel(int radius) {
+                  GradientDrawable g = shape(radius, 0xFF122246, 0xFF0A132C);
+                  g.setStroke(dp(1), 0xFF2A4A80);
+                  return g;
+              }
+
+              LinearLayout bar(ViewGroup parent, int top) {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setGravity(Gravity.CENTER_VERTICAL);
+                  l.setBackground(panel(18));
+                  l.setElevation(dp(8));
+                  l.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  parent.addView(l, box(-1, -2, top, 14));
+                  return l;
+              }
+
+              TextView label(LinearLayout row, String value, int size, float weight) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextSize(size);
+                  t.setTextColor(Color.WHITE);
+                  t.setGravity(Gravity.CENTER);
+                  row.addView(t, new LinearLayout.LayoutParams(weight > 0 ? 0 : -2, -2, weight));
+                  return t;
+              }
+
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
                   prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
-                  getWindow().setStatusBarColor(0xFF0E3B46);
-                  getWindow().setNavigationBarColor(Color.BLACK);
+                  getWindow().setStatusBarColor(0xFF030917);
+                  getWindow().setNavigationBarColor(0xFF0A132C);
+                  LinearLayout screen = new LinearLayout(this);
+                  screen.setOrientation(LinearLayout.VERTICAL);
+                  screen.setBackground(shape(0, 0xFF030917, 0xFF071433));
+                  screen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
                   ScrollView scroll = new ScrollView(this);
-                  scroll.setBackgroundColor(Color.BLACK);
-                  scroll.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-                  scroll.setFillViewport(true);
+                  screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
                   LinearLayout root = column(scroll, new ViewGroup.LayoutParams(-1, -2));
 
-                  LinearLayout header = column(root, box(-1, dp(230), 0, 0));
-                  GradientDrawable h = shape(0, 0xFF0E3B46, 0xFF1A1250);
-                  h.setCornerRadii(new float[]{0, 0, 0, 0, dp(48), dp(48), dp(48), dp(48)});
-                  header.setBackground(h);
-                  header.setPadding(0, dp(28), 0, 0);
-                  text(header, "Hiwa VPN", 26, Color.WHITE).setTypeface(null, 1);
-                  text(header, "Fast \u2022 Free \u2022 Simple", 13, 0xFF7FE7D6);
+                  LinearLayout header = new LinearLayout(this);
+                  header.setGravity(Gravity.CENTER_VERTICAL);
+                  header.setPadding(dp(16), dp(14), dp(14), 0);
+                  root.addView(header);
+                  label(header, "\u2630", 24, 0).setOnClickListener(v -> settings());
+                  ImageView logo = new ImageView(this);
+                  logo.setImageResource(R.drawable.hiwa_icon);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
+                  lp.leftMargin = dp(14);
+                  header.addView(logo, lp);
+                  android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN\nFast \u2022 Free \u2022 Simple");
+                  name.setSpan(new android.text.style.ForegroundColorSpan(0xFF18E0E6), 5, 8, 0);
+                  name.setSpan(new android.text.style.RelativeSizeSpan(0.5f), 8, name.length(), 0);
+                  TextView title = label(header, "", 24, 1);
+                  title.setText(name);
+                  title.setTypeface(null, 1);
+                  TextView language = label(header, "\uD83C\uDF10 " + new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], 13, 0);
+                  language.setBackground(panel(12));
+                  language.setPadding(dp(10), dp(8), dp(10), dp(8));
+                  language.setOnClickListener(v -> nextLanguage());
 
-                  power = new ImageView(this);
-                  power.setImageResource(R.drawable.hiwa_power);
-                  power.setPadding(dp(48), dp(48), dp(48), dp(48));
-                  power.setElevation(dp(18));
-                  power.setOnClickListener(v -> toggle());
-                  FrameLayout stage = new FrameLayout(this);
-                  ring = new View(this) {
-                      protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
-                  };
-                                                      stage.addView(power, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
-                  ring.setElevation(dp(24));
-                  ring.setOutlineProvider(null);
-                  stage.addView(ring, new FrameLayout.LayoutParams(dp(208), dp(208), Gravity.CENTER));
-                  root.addView(stage, box(dp(230), dp(230), -125, 0));
-
-                  status = text(root, "", 22, Color.WHITE);
-                  status.setTypeface(null, 1);
-                  status.setPadding(dp(16), 0, dp(16), 0);
-                  location = card(root, box(-1, -2, 28, 24));
-                  location.setOnClickListener(v -> pick());
-                  LinearLayout row = new LinearLayout(this);
-                  root.addView(row, box(-1, -2, 16, 18));
-                  recent1 = recent(row);
-                  recent2 = recent(row);
-                  TextView refresh = text(root, "\u21BB Refresh servers", 15, 0xFF7FE7D6);
-                  refresh.setPadding(0, dp(24), 0, dp(24));
-                  refresh.setOnClickListener(v -> load());
-                  text(root, "Volunteer servers. Avoid banking and sensitive logins.", 12, 0xFF77778A).setPadding(dp(24), 0, dp(24), dp(24));
+                  FrameLayout hero = new FrameLayout(this);
                   backdrop = new View(this) {
                       protected void onDraw(Canvas c) { drawWorld(c, getWidth(), getHeight()); }
                   };
-                  backdrop.setMinimumHeight(dp(170));
-                  root.addView(backdrop, new LinearLayout.LayoutParams(-1, 0, 1));
-                  options(root);
+                  hero.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+                  ring = new View(this) {
+                      protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
+                  };
+                  ring.setOnClickListener(v -> toggle());
+                  ring.setOnTouchListener((v, e) -> {
+                      float size = e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE ? 0.94f : 1f;
+                      v.animate().scaleX(size).scaleY(size).setDuration(90).start();
+                      return false;
+                  });
+                  hero.addView(ring, new FrameLayout.LayoutParams(dp(232), dp(232), Gravity.CENTER));
+                  root.addView(hero, box(-1, dp(270), 0, 0));
+
+                  LinearLayout pill = new LinearLayout(this);
+                  pill.setGravity(Gravity.CENTER);
+                  pill.setBackground(panel(20));
+                  pill.setPadding(dp(22), dp(10), dp(22), dp(10));
+                  root.addView(pill, box(-2, -2, 0, 24));
+                  dot = new View(this);
+                  LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(dp(11), dp(11));
+                  d.rightMargin = dp(10);
+                  pill.addView(dot, d);
+                  status = label(pill, "", 16, 0);
+
+                  LinearLayout stats = bar(root, 14);
+                  dl = label(stats, "", 14, 1);
+                  ul = label(stats, "", 14, 1);
+                  total = label(stats, "", 14, 1);
+                  meters(0, 0, 0);
+
+                  LinearLayout place = bar(root, 12);
+                  flag = new ImageView(this);
+                  place.addView(flag, new LinearLayout.LayoutParams(dp(54), dp(38)));
+                  location = label(place, "", 17, 1);
+                  label(place, "\u25BE", 22, 0);
+                  place.setOnClickListener(v -> pick());
+
+                  LinearLayout pair = new LinearLayout(this);
+                  root.addView(pair, box(-1, -2, 12, 8));
+                  half(pair, "\u2B50  " + tr("Favorites"), () -> showFavorites());
+                  half(pair, "\uD83D\uDD58  " + tr("Recent"), () -> showRecent());
+
+                  LinearLayout auto = bar(root, 12);
+                  label(auto, "\uD83D\uDEE1\uFE0F", 24, 0);
+                  autoText = label(auto, tr("Auto connect") + "\n" + tr("Connect when the app opens"), 14, 1);
+                  Switch toggleAuto = new Switch(this);
+                  toggleAuto.setChecked(prefs.getBoolean("auto", false));
+                  toggleAuto.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("auto", on).apply());
+                  auto.addView(toggleAuto);
+
+                  LinearLayout kill = bar(root, 12);
+                  label(kill, "\uD83D\uDD12", 24, 0);
+                  label(kill, "Kill Switch\n" + tr("Set in Android settings"), 14, 1);
+                  label(kill, "\u203A", 26, 0);
+                  kill.setOnClickListener(v -> killSwitch());
+                  text(root, tr("Volunteer servers. Avoid banking."), 11, 0xFF6F7FA8).setPadding(dp(20), dp(14), dp(20), dp(16));
+
+                  LinearLayout nav = new LinearLayout(this);
+                  nav.setBackground(panel(22));
+                  nav.setPadding(0, dp(8), 0, dp(8));
+                  screen.addView(nav);
+                  item(nav, "\u2699\uFE0F", "Settings", () -> settings());
+                  item(nav, "\u2B50", "Favorites", () -> showFavorites());
+                  item(nav, "\uD83D\uDCCA", "Statistics", () -> statistics());
+                  item(nav, "\uD83D\uDD04", "Update", () -> { load(); checkUpdate(); });
+
                   status.addTextChangedListener(new android.text.TextWatcher() {
                       public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
                       public void onTextChanged(CharSequence c, int a, int b, int d) { }
@@ -365,7 +444,7 @@ jobs:
                   getIntent().removeExtra("toggle");
                   handler.postDelayed(autoStart, 2000);
                   if (!updateShown) { updateShown = true; checkUpdate(); }
-                  setContentView(scroll);
+                  setContentView(screen);
                   paint(0, "Not connected");
                   cards();
 
@@ -375,33 +454,218 @@ jobs:
                   if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
               }
 
+              void half(LinearLayout row, String value, Runnable action) {
+                  TextView t = label(row, value, 14, 1);
+                  t.setBackground(panel(18));
+                  t.setPadding(0, dp(15), 0, dp(15));
+                  ((LinearLayout.LayoutParams) t.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
+                  t.setOnClickListener(v -> action.run());
+              }
+
+              void item(LinearLayout nav, String icon, String value, Runnable action) {
+                  label(nav, icon + "\n" + tr(value), 12, 1).setOnClickListener(v -> action.run());
+              }
+
+              void meters(double down, double up, double used) {
+                  dl.setText(String.format(Locale.US, "\u2B07\uFE0F\n%.1f KB/s\n", down) + tr("Download"));
+                  ul.setText(String.format(Locale.US, "\u2B06\uFE0F\n%.1f KB/s\n", up) + tr("Upload"));
+                  total.setText(String.format(Locale.US, "\uD83D\uDCBE\n%.2f MB\n", used) + tr("Total used"));
+              }
+
+              void nextLanguage() {
+                  prefs.edit().putInt("lang", (prefs.getInt("lang", 0) + 1) % 3).apply();
+                  recreate();
+              }
+
+              AlertDialog.Builder dialog(String title) {
+                  return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(tr(title));
+              }
+
+              void killSwitch() {
+                  dialog("Kill Switch").setMessage(tr("Turn on Always-on VPN and Block connections without VPN for Hiwa VPN."))
+                      .setPositiveButton(tr("Open settings"), (d, i) -> startActivity(new Intent("android.settings.VPN_SETTINGS")))
+                      .show();
+              }
+
+              void settings() {
+                  String[] items = {tr("Language"), tr("Skip apps"), "Kill Switch"};
+                  dialog("Settings").setItems(items, (d, i) -> {
+                      if (i == 0) nextLanguage();
+                      else if (i == 1) excludeApps();
+                      else killSwitch();
+                  }).show();
+              }
+
+              void statistics() {
+                  long sec = state == 2 ? (System.currentTimeMillis() - since) / 1000 : 0;
+                  dialog("Statistics").setMessage(String.format(Locale.US, "%s: %02d:%02d:%02d\n\n%s",
+                      tr("Time connected"), sec / 3600, sec / 60 % 60, sec % 60, total.getText().toString().replace("\n", "  "))).show();
+              }
+
+              void showFavorites() {
+                  List<String[]> found = new ArrayList<>();
+                  for (List<String[]> list : servers.values())
+                      for (String[] p : list) if (favorites().contains(p[1])) found.add(p);
+                  String[] items = new String[found.size()];
+                  for (int i = 0; i < items.length; i++) items[i] = label(found.get(i)[5]) + "  " + found.get(i)[1];
+                  AlertDialog.Builder b = dialog("Favorites");
+                  if (items.length == 0) b.setMessage(tr("Hold a server in the country list to add it."));
+                  else b.setItems(items, (d, i) -> { choose(found.get(i)[5]); start(found.get(i)[1]); });
+                  b.show();
+              }
+
+              void showRecent() {
+                  List<String> names = new ArrayList<>();
+                  for (int n = 0; n < 2; n++) {
+                      String name = prefs.getString("recent" + n, null);
+                      if (name != null && servers.containsKey(name)) names.add(name);
+                  }
+                  String[] items = new String[names.size()];
+                  for (int i = 0; i < items.length; i++) items[i] = label(names.get(i));
+                  AlertDialog.Builder b = dialog("Recent");
+                  if (items.length == 0) b.setMessage("-"); else b.setItems(items, (d, i) -> choose(names.get(i)));
+                  b.show();
+              }
+
+              void cards() {
+                  String place = selected != null ? selected : tr("Smart Location");
+                  String note = selected != null ? tr("Selected Location") : "\u26A1 " + tr("Fastest server");
+                  android.text.SpannableString both = new android.text.SpannableString(place + "\n" + note);
+                  both.setSpan(new android.text.style.RelativeSizeSpan(0.75f), place.length(), both.length(), 0);
+                  location.setText(both);
+                  location.setGravity(Gravity.START);
+                  location.setPadding(dp(14), 0, 0, 0);
+                  String code = selected != null ? prefs.getString("code:" + selected, "") : state == 2 ? mapCode : "";
+                  try (InputStream in = getAssets().open("flags/" + code.toLowerCase(Locale.ROOT) + ".png")) {
+                      flag.setImageBitmap(BitmapFactory.decodeStream(in));
+                  } catch (Exception e) { flag.setImageResource(R.drawable.hiwa_icon); }
+              }
+
+              // The round 3D button: glow, gradient ring, glossy sphere and its content.
+              void drawRing(Canvas c, int width) {
+                  float m = width / 2f, r = m * 0.74f;
+                  int main = state == 2 ? 0xFF16E6A8 : state == 1 ? 0xFFFFB347 : 0xFF18D8F0;
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  p.setShader(new RadialGradient(m, m, m, new int[]{main & 0x00FFFFFF | 0x99000000, main & 0x00FFFFFF | 0x66000000, 0},
+                      new float[]{0.55f, 0.75f, 1f}, Shader.TileMode.CLAMP));
+                  c.drawCircle(m, m, m, p);
+                  p.setShader(new SweepGradient(m, m, new int[]{main, 0xFF6A4BFF, main}, null));
+                  c.drawCircle(m, m, r + dp(6), p);
+                  p.setShader(new RadialGradient(m, m - r * 0.45f, r * 1.7f, 0xFF2A4C86, 0xFF060B1E, Shader.TileMode.CLAMP));
+                  c.drawCircle(m, m, r - dp(3), p);
+                  p.setShader(new LinearGradient(0, m - r, 0, m, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                  c.drawOval(m - r * 0.7f, m - r * 0.9f, m + r * 0.7f, m - r * 0.05f, p);
+                  p.setShader(null);
+                  p.setColor(Color.WHITE);
+                  p.setTextAlign(Paint.Align.CENTER);
+                  p.setFakeBoldText(true);
+                  String action = tr(state == 0 ? "Connect" : "Stop");
+                  if (state == 0) {
+                      p.setStyle(Paint.Style.STROKE);
+                      p.setStrokeWidth(dp(7));
+                      p.setStrokeCap(Paint.Cap.ROUND);
+                      float k = dp(28), y = m - dp(18);
+                      c.drawArc(m - k, y - k, m + k, y + k, -60, 300, false, p);
+                      c.drawLine(m, y - k - dp(6), m, y - dp(4), p);
+                      p.setStyle(Paint.Style.FILL);
+                  } else {
+                      String big;
+                      if (state == 1) {
+                          shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
+                          big = (int) shown + "%";
+                          p.setStyle(Paint.Style.STROKE);
+                          p.setStrokeWidth(dp(7));
+                          c.drawArc(m - r - dp(12), m - r - dp(12), m + r + dp(12), m + r + dp(12), -90, shown * 3.6f, false, p);
+                          p.setStyle(Paint.Style.FILL);
+                          ring.postInvalidateOnAnimation();
+                      } else {
+                          long sec = (System.currentTimeMillis() - since) / 1000;
+                          big = String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+                          ring.postInvalidateDelayed(500);
+                      }
+                      p.setTextSize(dp(state == 1 ? 40 : 29));
+                      c.drawText(big, m, m, p);
+                  }
+                  p.setTextSize(dp(19));
+                  c.drawText(action, m, m + dp(44), p);
+              }
+
+              // Glowing world map with links, waves, and the connected country in its flag colours.
+              void drawWorld(Canvas c, int width, int height) {
+                  if (shapes == null) loadWorld();
+                  float scale = width * 1.08f / 3600f;
+                  c.save();
+                  c.translate((width - 3600 * scale) / 2, (height - 1430 * scale) / 2 - dp(14));
+                  c.scale(scale, scale);
+                  Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  fill.setShader(new LinearGradient(0, 0, 0, 1430, 0xFF17498F, 0xFF0B2350, Shader.TileMode.CLAMP));
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setStrokeWidth(3);
+                  line.setColor(0x663C8CE0);
+                  for (Path path : shapes) {
+                      c.drawPath(path, fill);
+                      c.drawPath(path, line);
+                  }
+                  RectF box = mainland.get(mapCode);
+                  if (state == 2 && box != null) {
+                      try (InputStream in = getAssets().open("flags/" + mapCode.toLowerCase(Locale.ROOT) + ".png")) {
+                          Bitmap image = BitmapFactory.decodeStream(in);
+                          for (int i = 0; i < shapes.size(); i++) {
+                              if (!codes.get(i).equals(mapCode)) continue;
+                              c.save();
+                              c.clipPath(shapes.get(i));
+                              c.drawBitmap(image, null, box, new Paint(Paint.FILTER_BITMAP_FLAG));
+                              c.restore();
+                          }
+                      } catch (Exception ignored) { }
+                  }
+                  int[][] cities = {{580, 480}, {1060, 420}, {1330, 1090}, {1800, 340}, {1940, 500}, {2350, 600}, {2840, 660}, {3190, 500}, {3310, 1190}};
+                  Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  line.setColor(0x5538C8FF);
+                  for (int i = 0; i < cities.length; i++) {
+                      float x = cities[i][0], y = cities[i][1];
+                      if (i > 0) c.drawLine(cities[i - 1][0], cities[i - 1][1], x, y, line);
+                      glow.setShader(new RadialGradient(x, y, 55, 0xFF8FF4FF, 0x0018C8F0, Shader.TileMode.CLAMP));
+                      c.drawCircle(x, y, 55, glow);
+                  }
+                  c.restore();
+                  for (int i = 0; i < 2; i++) {
+                      Path wave = new Path();
+                      float y = height - dp(34) + i * dp(12);
+                      wave.moveTo(0, y - dp(26));
+                      wave.quadTo(width / 2f, y + dp(30), width, y - dp(26));
+                      line.setStrokeWidth(dp(3 - i));
+                      line.setShader(new LinearGradient(0, 0, width, 0, 0xFF5B46FF, 0xFF12D6F5, Shader.TileMode.CLAMP));
+                      c.drawPath(wave, line);
+                  }
+              }
+
+              void paint(int state, String message) {
+                  active = state > 0;
+                  this.state = state;
+                  if (state != 1) { shown = 0; target = 0; }
+                  if (state == 0) { since = 0; if (prefs != null) prefs.edit().remove("since").apply(); }
+                  if (state == 2 && since == 0) {
+                      since = prefs.getLong("since", System.currentTimeMillis());
+                      prefs.edit().putLong("since", since).apply();
+                  }
+                  if (state != 2) meters(0, 0, 0);
+                  dot.setBackground(shape(10, state == 2 ? 0xFF1FE06A : state == 1 ? 0xFFFFB347 : 0xFF8593B8,
+                      state == 2 ? 0xFF1FE06A : state == 1 ? 0xFFFFB347 : 0xFF8593B8));
+                  ring.invalidate();
+                  backdrop.invalidate();
+                  status.setText(message);
+                  cards();
+              }
+
+
               protected void onResume() {
                   super.onResume();
                   retries = 0;
                   if (System.currentTimeMillis() - updated > 5 * 60000) load();
               }
 
-              TextView recent(LinearLayout row) {
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
-                  lp.setMargins(dp(6), 0, dp(6), 0);
-                  TextView t = card(row, lp);
-                  t.setTextSize(14);
-                  t.setOnClickListener(v -> {
-                      Object name = v.getTag();
-                      if (name != null) choose(name.toString());
-                  });
-                  return t;
-              }
 
-              void cards() {
-                  location.setText("Selected Location\n" + (selected == null ? "\u26A1 Smart Location" : label(selected)) + "   \u25BE");
-                  TextView[] views = {recent1, recent2};
-                  for (int n = 0; n < 2; n++) {
-                      String name = prefs.getString("recent" + n, null);
-                      views[n].setTag(name);
-                      views[n].setText("Recent Location\n" + (name == null ? "-" : label(name)));
-                  }
-              }
 
               String label(String name) {
                   String code = prefs.getString("code:" + name, "");
@@ -418,45 +682,7 @@ jobs:
               }
 
               // Percentage ring: each connection stage sets a target, and the number moves towards it.
-              void drawRing(Canvas c, int width) {
-                  if (state == 2) { drawTimer(c, width); return; }
-                  if (state != 1) return;
-                  shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
-                  Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  paint.setStyle(Paint.Style.STROKE);
-                  paint.setStrokeWidth(dp(8));
-                  paint.setStrokeCap(Paint.Cap.ROUND);
-                  float edge = dp(6);
-                  paint.setColor(0x33FFFFFF);
-                  c.drawArc(edge, edge, width - edge, width - edge, 0, 360, false, paint);
-                  paint.setColor(0xFF35E0C8);
-                  c.drawArc(edge, edge, width - edge, width - edge, -90, shown * 3.6f, false, paint);
-                  paint.setStyle(Paint.Style.FILL);
-                  paint.setColor(Color.WHITE);
-                  paint.setTextAlign(Paint.Align.CENTER);
-                  paint.setFakeBoldText(true);
-                  paint.setTextSize(dp(34));
-                  c.drawText((int) shown + "%", width / 2f, width / 2f + dp(12), paint);
-                  ring.postInvalidateOnAnimation();
-              }
 
-              void drawTimer(Canvas c, int width) {
-                  Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  paint.setStyle(Paint.Style.STROKE);
-                  paint.setStrokeWidth(dp(3));
-                  paint.setColor(0xFF35E0C8);
-                  c.drawCircle(width / 2f, width / 2f, width / 2f - dp(4), paint);
-                  paint.setStyle(Paint.Style.FILL);
-                  paint.setColor(Color.WHITE);
-                  paint.setTextAlign(Paint.Align.CENTER);
-                  paint.setTextSize(dp(28));
-                  long sec = (System.currentTimeMillis() - since) / 1000;
-                  c.drawText(String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60), width / 2f, width / 2f - dp(4), paint);
-                  paint.setTextSize(dp(22));
-                  paint.setFakeBoldText(true);
-                  c.drawText("Stop", width / 2f, width / 2f + dp(32), paint);
-                  ring.postInvalidateDelayed(500);
-              }
 
               void loadWorld() {
                   codes = new ArrayList<>();
@@ -487,35 +713,32 @@ jobs:
               }
 
               // World map; the connected country is filled with its flag and marked.
-              void drawWorld(Canvas c, int width, int height) {
-                  if (shapes == null) loadWorld();
-                  float scale = Math.min(width / 3600f, height / 1430f);
-                  c.translate((width - 3600 * scale) / 2, (height - 1430 * scale) / 2);
-                  c.scale(scale, scale);
-                  Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  fill.setColor(0xFF232838);
-                  line.setStyle(Paint.Style.STROKE);
-                  line.setColor(0xFF000000);
-                  line.setStrokeWidth(2);
-                  for (Path path : shapes) {
-                      c.drawPath(path, fill);
-                      c.drawPath(path, line);
-                  }
-                  RectF box = mainland.get(mapCode);
-                  if (state != 2 || box == null) return;
-                  try (InputStream in = getAssets().open("flags/" + mapCode.toLowerCase(Locale.ROOT) + ".png")) {
-                      Bitmap flag = BitmapFactory.decodeStream(in);
-                      for (int i = 0; i < shapes.size(); i++) {
-                          if (!codes.get(i).equals(mapCode)) continue;
-                          c.save();
-                          c.clipPath(shapes.get(i));
-                          c.drawBitmap(flag, null, box, new Paint(Paint.FILTER_BITMAP_FLAG));
-                          c.restore();
-                      }
-                  } catch (Exception ignored) { }
-              }
 
               static final String[][] WORDS = {
+                  {"Ready", "آماده", "ئامادەیە"},
+                  {"Connect", "اتصال", "پەیوەستبوون"},
+                  {"Stop", "توقف", "وەستان"},
+                  {"Favorites", "علاقه‌مندی‌ها", "دڵخوازەکان"},
+                  {"Recent", "اخیر", "دواییانە"},
+                  {"Auto connect", "اتصال خودکار", "پەیوەستبوونی خۆکار"},
+                  {"Connect when the app opens", "هنگام باز شدن برنامه وصل شود", "کاتی کردنەوەی بەرنامە پەیوەست بێت"},
+                  {"Set in Android settings", "از تنظیمات اندروید", "لە ڕێکخستنی ئەندرۆید"},
+                  {"Volunteer servers. Avoid banking.", "سرورها داوطلبانه‌اند؛ برای بانک استفاده نکنید.", "سێرڤەرەکان خۆبەخشن؛ بۆ بانک بەکاری مەهێنە."},
+                  {"Settings", "تنظیمات", "ڕێکخستنەکان"},
+                  {"Statistics", "آمار", "ئامار"},
+                  {"Update", "به‌روزرسانی", "نوێکردنەوە"},
+                  {"Download", "دانلود", "داگرتن"},
+                  {"Upload", "آپلود", "بارکردن"},
+                  {"Total used", "مصرف کل", "کۆی بەکارهێنان"},
+                  {"Smart Location", "مکان هوشمند", "شوێنی زیرەک"},
+                  {"Selected Location", "مکان انتخاب‌شده", "شوێنی هەڵبژێردراو"},
+                  {"Fastest server", "سریع‌ترین سرور", "خێراترین سێرڤەر"},
+                  {"Language", "زبان", "زمان"},
+                  {"Skip apps", "برنامه‌های خارج از VPN", "ئەپەکانی دەرەوەی VPN"},
+                  {"Open settings", "باز کردن تنظیمات", "کردنەوەی ڕێکخستن"},
+                  {"Time connected", "مدت اتصال", "ماوەی پەیوەستبوون"},
+                  {"Turn on Always-on VPN and Block connections without VPN for Hiwa VPN.", "برای Hiwa VPN گزینه‌های Always-on و مسدودسازی بدون VPN را روشن کنید.", "بۆ Hiwa VPN هەردوو Always-on و بلۆککردن بەبێ VPN چالاک بکە."},
+                  {"Hold a server in the country list to add it.", "برای افزودن، روی سرور در فهرست کشورها انگشت را نگه دارید.", "بۆ زیادکردن، پەنجە لەسەر سێرڤەرەکە ڕابگرە."},
                       {"Not connected", "وصل نیست", "پەیوەست نییە"},
                       {"Connected", "وصل شد", "پەیوەست بوو"},
                       {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
@@ -538,37 +761,7 @@ jobs:
 
               Set<String> favorites() { return new HashSet<>(prefs.getStringSet("fav", new HashSet<>())); }
 
-              TextView option(LinearLayout row, String value, Runnable action) {
-                  TextView t = new TextView(this);
-                  t.setText(value);
-                  t.setTextColor(0xFF7FE7D6);
-                  t.setGravity(Gravity.CENTER);
-                  t.setPadding(dp(4), dp(10), dp(4), dp(10));
-                  t.setOnClickListener(v -> action.run());
-                  row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-                  return t;
-              }
 
-              void options(LinearLayout root) {
-                  speed = text(root, "", 13, 0xFF8A8A9E);
-                  LinearLayout row = new LinearLayout(this);
-                  root.addView(row, box(-1, -2, 4, 12));
-                  int lang = prefs.getInt("lang", 0);
-                  option(row, new String[]{"English", "فارسی", "کوردی"}[lang], () -> {
-                      prefs.edit().putInt("lang", (lang + 1) % 3).apply();
-                      recreate();
-                  });
-                  boolean auto = prefs.getBoolean("auto", false);
-                  option(row, "Auto connect: " + (auto ? "On" : "Off"), () -> {
-                      prefs.edit().putBoolean("auto", !auto).apply();
-                      recreate();
-                  });
-                  option(row, "Kill switch", () -> new AlertDialog.Builder(this)
-                      .setMessage("In the next screen you can turn on Block connections without VPN for Hiwa VPN. It blocks the internet whenever the VPN is off.")
-                      .setPositiveButton("Open settings", (d, i) -> startActivity(new Intent("android.settings.VPN_SETTINGS")))
-                      .setNegativeButton("Cancel", null).show());
-                  option(row, "Skip apps", () -> excludeApps());
-              }
 
               // Quick Settings tile and auto connect: wait until the service and servers are ready.
               final Runnable autoStart = new Runnable() {
@@ -607,26 +800,6 @@ jobs:
                   }).start();
               }
 
-              void paint(int state, String message) {
-                  active = state > 0;
-                  this.state = state;
-                  if (state != 1) { shown = 0; target = 0; }
-                  power.setImageAlpha(state == 0 ? 255 : 0);
-                  if (state == 0) { since = 0; if (prefs != null) prefs.edit().remove("since").apply(); }
-                  if (state == 2 && since == 0) {
-                      since = prefs.getLong("since", System.currentTimeMillis());
-                      prefs.edit().putLong("since", since).apply();
-                  }
-                  ring.invalidate();
-                  if (speed != null && state != 2) speed.setText("");
-       
-                  backdrop.invalidate();
-                  int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
-                  GradientDrawable g = shape(100, c[state][0], c[state][1]);
-                  g.setStroke(dp(6), state == 0 ? 0xFF35E0C8 : 0x55FFFFFF);
-                  power.setBackground(g);
-                  status.setText(message);
-              }
 
               void show(String message) { runOnUiThread(() -> status.setText(message)); }
 
@@ -717,7 +890,7 @@ jobs:
                               View item = entry(cities, favorites().contains(p[1]) ? "\u2605" : "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28);
                   item.setOnClickListener(v -> {
                                   choose(name);
-                                  location.setText("Selected Location\n" + label(name) + " \u2022 " + e.getKey());
+                                  location.setText(name + "\n" + e.getKey());
                                   screen.dismiss();
                                   start(p[1]);
                               });
