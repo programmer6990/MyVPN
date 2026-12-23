@@ -1074,6 +1074,8 @@ jobs:
           open(p,'w').write(s)
           EOF
           python3 patch.py
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Build with the OpenVPN engine
         working-directory: ics
         run: ./gradlew :main:assembleSkeletonOvpn2Debug --no-daemon
