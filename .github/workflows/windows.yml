@@ -13,7 +13,7 @@ jobs:
       - name: Build HiwaVPN.exe
         run: |
           set -e
-          sudo apt-get update -qq && sudo apt-get install -y -qq mono-mcs libmono-system-windows-forms4.0-cil libmono-system-drawing4.0-cil librsvg2-bin
+          sudo apt-get update -qq && sudo apt-get install -y -qq mono-devel mono-mcs libmono-system-windows-forms4.0-cil libmono-system-drawing4.0-cil librsvg2-bin
           git clone -q https://github.com/hampusborgos/country-flags fl
           git -C fl checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
           mkdir flags
@@ -118,7 +118,6 @@ jobs:
                   var circle = new System.Drawing.Drawing2D.GraphicsPath();
                   circle.AddEllipse(0, 0, 130, 130);
                   power.Region = new Region(circle);
-                  power.Visible = true;
                   stage.Paint += (s, e) => DrawStage(e.Graphics);
                   animation.Tick += (s, e) =>
                   {
@@ -327,7 +326,7 @@ jobs:
                   BuildTree();
               }
 
-              bool Works(string[] p) { long ms; return !alive.TryGetValue(p[1], out ms) || ms >= 0; }
+              bool Works(string[] p) { long ms; if (!alive.Values.Any(v => v >= 0)) return true; return !alive.TryGetValue(p[1], out ms) || ms >= 0; }
 
               void BuildTree()
               {
@@ -478,7 +477,6 @@ jobs:
               string mapCode = "", drawn = "";
               float shown, target;
               DateTime since;
-              readonly Stage world = new Stage();
               List<KeyValuePair<string, System.Drawing.Drawing2D.GraphicsPath>> shapes;
               readonly Stage stage = new Stage();
               readonly Timer animation = new Timer { Interval = 30 };
@@ -701,7 +699,7 @@ jobs:
           }
           EOF
           R=$(for f in flags/*.png; do printf -- '-resource:%s,%s ' $f $(basename $f); done)
-          mcs -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi $R HiwaVPN.cs
+          mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi $R HiwaVPN.cs
       - name: Publish
         run: |
           gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2)." --latest=false || true
