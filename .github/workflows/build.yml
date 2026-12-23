@@ -320,10 +320,15 @@ jobs:
               }
 
 
-              GradientDrawable panel(int radius) {
-                  GradientDrawable g = shape(radius, 0xFF122246, 0xFF0A132C);
-                  g.setStroke(dp(1), 0xFF2A4A80);
-                  return g;
+              android.graphics.drawable.Drawable panel(int radius) {
+                  GradientDrawable edge = shape(radius, 0xFF02040C, 0xFF02040C);
+                  GradientDrawable face = shape(radius, 0xFF1D346A, 0xFF0B1531);
+                  face.setStroke(dp(1), 0xFF3D68AE);
+                  android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                      new android.graphics.drawable.Drawable[]{edge, face});
+                  layers.setLayerInset(0, 0, dp(5), 0, 0);
+                  layers.setLayerInset(1, 0, 0, 0, dp(5));
+                  return layers;
               }
 
               LinearLayout bar(ViewGroup parent, int top) {
@@ -363,12 +368,7 @@ jobs:
                   header.setGravity(Gravity.CENTER_VERTICAL);
                   header.setPadding(dp(16), dp(14), dp(14), 0);
                   root.addView(header);
-                          ImageView logo = new ImageView(this);
-                  logo.setImageResource(R.drawable.hiwa_icon);
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
-                  lp.leftMargin = dp(14);
-                  header.addView(logo, lp);
-                  android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN\nFast \u2022 Free \u2022 Simple");
+                                  android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN\nFast \u2022 Free \u2022 Simple");
                   name.setSpan(new android.text.style.ForegroundColorSpan(0xFF18E0E6), 5, 8, 0);
                   name.setSpan(new android.text.style.RelativeSizeSpan(0.5f), 8, name.length(), 0);
                   TextView title = label(header, "", 24, 1);
@@ -542,13 +542,34 @@ jobs:
                       .show();
               }
 
+              // Settings as a sheet of cards that slides up from the bottom.
               void settings() {
-                  String[] items = {tr("Language"), tr("Skip apps"), "Kill Switch"};
-                  dialog("Settings").setItems(items, (d, i) -> {
-                      if (i == 0) nextLanguage();
-                      else if (i == 1) excludeApps();
-                      else killSwitch();
-                  }).show();
+                  Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setBackground(panel(26));
+                  box.setPadding(0, dp(8), 0, dp(22));
+                  text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
+                  setting(box, sheet, "\uD83C\uDF10", "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> nextLanguage());
+                  setting(box, sheet, "\uD83D\uDCF1", "Skip apps",
+                      String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
+                  setting(box, sheet, "\uD83D\uDD12", "Kill Switch", tr("Set in Android settings"), () -> killSwitch());
+                  sheet.setContentView(box);
+                  android.view.Window window = sheet.getWindow();
+                  window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                  window.setGravity(Gravity.BOTTOM);
+                  sheet.show();
+                  window.setLayout(-1, -2);
+              }
+
+              void setting(LinearLayout box, Dialog sheet, String icon, String name, String value, Runnable action) {
+                  LinearLayout row = bar(box, 10);
+                  label(row, icon, 24, 0);
+                  TextView words = label(row, tr(name) + "\n" + value, 16, 1);
+                  words.setGravity(Gravity.START);
+                  words.setPadding(dp(14), 0, 0, 0);
+                  label(row, "\u203A", 26, 0);
+                  row.setOnClickListener(v -> { sheet.dismiss(); action.run(); });
               }
 
               void statistics() {
@@ -593,62 +614,84 @@ jobs:
                   String code = selected != null ? prefs.getString("code:" + selected, "") : state == 2 ? mapCode : "";
                   try (InputStream in = getAssets().open("flags/" + code.toLowerCase(Locale.ROOT) + ".png")) {
                       flag.setImageBitmap(BitmapFactory.decodeStream(in));
-                  } catch (Exception e) { flag.setImageResource(R.drawable.hiwa_icon); }
+                      flag.setVisibility(View.VISIBLE);
+                  } catch (Exception e) { flag.setVisibility(View.GONE); }
               }
 
-              // The round 3D button: glow, gradient ring, glossy sphere and its content.
+              // Glass orb over the map, with a ring of dots that fills while connecting.
               void drawRing(Canvas c, int width) {
                   c.save();
                   float fit = width / (float) dp(232);
                   c.scale(fit, fit);
-                  width = dp(232);
-                  float m = width / 2f, r = m * 0.74f;
-                  int main = state == 2 ? 0xFF16E6A8 : state == 1 ? 0xFFFFB347 : 0xFF18D8F0;
+                  float m = dp(116), r = dp(78);
+                  int main = state == 2 ? 0xFF25F4B0 : state == 1 ? 0xFFFF7AD9 : 0xFF25E6FF;
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  p.setShader(new RadialGradient(m, m, m, new int[]{main & 0x00FFFFFF | 0x99000000, main & 0x00FFFFFF | 0x66000000, 0},
-                      new float[]{0.55f, 0.75f, 1f}, Shader.TileMode.CLAMP));
-                  c.drawCircle(m, m, m, p);
-                  p.setShader(new SweepGradient(m, m, new int[]{main, 0xFF6A4BFF, main}, null));
-                  c.drawCircle(m, m, r + dp(6), p);
-                  p.setShader(new RadialGradient(m, m - r * 0.45f, r * 1.7f, 0xFF2A4C86, 0xFF060B1E, Shader.TileMode.CLAMP));
-                  c.drawCircle(m, m, r - dp(3), p);
-                  p.setShader(new LinearGradient(0, m - r, 0, m, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-                  c.drawOval(m - r * 0.7f, m - r * 0.9f, m + r * 0.7f, m - r * 0.05f, p);
+                  p.setShader(new RadialGradient(m, m + dp(92), dp(80), 0x99000000, 0, Shader.TileMode.CLAMP));
+                  c.save();
+                  c.scale(1, 0.25f, m, m + dp(92));
+                  c.drawCircle(m, m + dp(92), dp(80), p);
+                  c.restore();
+                  p.setShader(new RadialGradient(m, m, dp(116), new int[]{0, main & 0x00FFFFFF | 0x55000000, 0},
+                      new float[]{0.62f, 0.74f, 1f}, Shader.TileMode.CLAMP));
+                  c.drawCircle(m, m, dp(116), p);
+                  p.setShader(new RadialGradient(m - r * 0.3f, m - r * 0.5f, r * 1.8f,
+                      new int[]{0x66BFE8FF, 0x33306AB8, 0x99040A20}, null, Shader.TileMode.CLAMP));
+                  c.drawCircle(m, m, r, p);
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeWidth(dp(4));
+                  p.setShader(new LinearGradient(m - r, m - r, m + r, m + r,
+                      new int[]{0xEEFFFFFF, main & 0x00FFFFFF | 0x66000000, main}, null, Shader.TileMode.CLAMP));
+                  c.drawCircle(m, m, r, p);
+                  p.setStyle(Paint.Style.FILL);
+                  p.setShader(new LinearGradient(0, m - r, 0, m, 0x77FFFFFF, 0x05FFFFFF, Shader.TileMode.CLAMP));
+                  c.drawOval(m - r * 0.68f, m - r * 0.93f, m + r * 0.68f, m - r * 0.12f, p);
                   p.setShader(null);
+                  if (state == 1) shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
+                  int[] colors = {0xFF22F2FF, 0xFF4D8CFF, 0xFFB45CFF, 0xFFFF5CC8, 0xFF25F4B0};
+                  android.animation.ArgbEvaluator mix = new android.animation.ArgbEvaluator();
+                  for (int i = 0; i < 60; i++) {
+                      double angle = Math.toRadians(i * 6 - 90);
+                      float x = m + (float) Math.cos(angle) * dp(98), y = m + (float) Math.sin(angle) * dp(98);
+                      boolean lit = state == 2 || state == 1 && i < shown * 0.6f;
+                      float at = i / 60f * 4;
+                      int color = state == 2 ? 0xFF25F4B0
+                          : (int) mix.evaluate(at - (int) at, colors[(int) at], colors[(int) at + 1]);
+                      if (lit) {
+                          p.setColor(color & 0x00FFFFFF | 0x44000000);
+                          c.drawCircle(x, y, dp(5), p);
+                      }
+                      p.setColor(lit ? color : 0x554D6AA8);
+                      c.drawCircle(x, y, lit ? dp(2.6f) : dp(1.6f), p);
+                  }
                   p.setColor(Color.WHITE);
+                  p.setShadowLayer(dp(6), 0, dp(3), 0xAA000000);
                   p.setTextAlign(Paint.Align.CENTER);
                   p.setFakeBoldText(true);
-                  String action = tr(state == 0 ? "Connect" : "Stop");
                   if (state == 0) {
                       p.setStyle(Paint.Style.STROKE);
                       p.setStrokeWidth(dp(7));
                       p.setStrokeCap(Paint.Cap.ROUND);
-                      float k = dp(28), y = m - dp(18);
+                      float k = dp(24), y = m - dp(14);
                       c.drawArc(m - k, y - k, m + k, y + k, -60, 300, false, p);
-                      c.drawLine(m, y - k - dp(6), m, y - dp(4), p);
+                      c.drawLine(m, y - k - dp(5), m, y - dp(4), p);
                       p.setStyle(Paint.Style.FILL);
+                  } else if (state == 1) {
+                      p.setTextSize(dp(38));
+                      c.drawText((int) shown + "%", m, m + dp(4), p);
+                      ring.postInvalidateOnAnimation();
                   } else {
-                      String big;
-                      if (state == 1) {
-                          shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
-                          big = (int) shown + "%";
-                          p.setStyle(Paint.Style.STROKE);
-                          p.setStrokeWidth(dp(7));
-                          c.drawArc(m - r - dp(12), m - r - dp(12), m + r + dp(12), m + r + dp(12), -90, shown * 3.6f, false, p);
-                          p.setStyle(Paint.Style.FILL);
-                          ring.postInvalidateOnAnimation();
-                      } else {
-                          long sec = (System.currentTimeMillis() - since) / 1000;
-                          big = String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
-                          ring.postInvalidateDelayed(500);
-                      }
-                      p.setTextSize(dp(state == 1 ? 40 : 29));
-                      c.drawText(big, m, m, p);
+                      long sec = (System.currentTimeMillis() - since) / 1000;
+                      p.setTextSize(dp(27));
+                      c.drawText(String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60), m, m + dp(2), p);
+                      ring.postInvalidateDelayed(500);
                   }
-                  p.setTextSize(dp(19));
-                  c.drawText(action, m, m + dp(44), p);
+                  p.setTextSize(dp(18));
+                  c.drawText(tr(state == 0 ? "Connect" : "Stop"), m, m + dp(40), p);
                   c.restore();
               }
+
+              // dp with a fraction, for the small dots.
+              float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
               // Glowing world map with links, waves, and the connected country in its flag colours.
               void drawWorld(Canvas c, int width, int height) {
@@ -658,7 +701,7 @@ jobs:
                   c.translate((width - 3600 * scale) / 2, (height - 1430 * scale) / 2 - dp(14));
                   c.scale(scale, scale);
                   Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  fill.setShader(new LinearGradient(0, 0, 0, 1430, 0xFF17498F, 0xFF0B2350, Shader.TileMode.CLAMP));
+                  fill.setShader(new LinearGradient(0, 0, 0, 1430, 0xFF2F78D6, 0xFF123A7A, Shader.TileMode.CLAMP));
                   line.setStyle(Paint.Style.STROKE);
                   line.setStrokeWidth(3);
                   line.setColor(0x663C8CE0);
@@ -777,6 +820,7 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Country unavailable, using the fastest: ", "کشور در دسترس نبود؛ سریع‌ترین: ", "وڵاتەکە بەردەست نەبوو؛ خێراترین: "},
                   {"Connection failed", "اتصال ناموفق بود", "پەیوەستبوون سەرکەوتوو نەبوو"},
                   {"Cancel", "لغو", "پاشگەزبوونەوە"},
                   {"App settings", "تنظیمات برنامه", "ڕێکخستنی ئەپ"},
@@ -914,11 +958,13 @@ jobs:
                               });
                   List<View> groups = new ArrayList<>();
                   for (String name : servers.keySet()) {
+                      List<String[]> ranked = new ArrayList<>(servers.get(name));
+                      ranked.removeIf(this::dead);
+                      if (ranked.isEmpty()) continue;
                       LinearLayout group = column(list, new LinearLayout.LayoutParams(-1, -2));
                       group.setTag(name.toLowerCase(Locale.ROOT));
                       groups.add(group);
-                      List<String[]> ranked = new ArrayList<>(servers.get(name));
-                      ranked.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                      ranked.sort((a, b) -> Double.compare(speed(b), speed(a)));
                       String full = label(name);
                       String flag = full.substring(0, full.indexOf(' '));
                       View row = entry(group, flag, name, ranked.size() + (ranked.size() == 1 ? " server  \u25BE" : " servers  \u25BE"), bars(ranked.get(0)), 0);
@@ -943,6 +989,11 @@ jobs:
               }
 
               void fill(Dialog screen, LinearLayout cities, String name, List<String[]> ranked) {
+                  entry(cities, "\u26A1", tr("Fastest server"), name, 4, 28).setOnClickListener(v -> {
+                      choose(name);
+                      screen.dismiss();
+                      start(null);
+                  });
                   TextView wait = text(cities, "Finding cities...", 14, 0xFF77778A);
                   new Thread(() -> {
                       Map<String, String[]> best = new LinkedHashMap<>();
@@ -1203,6 +1254,7 @@ jobs:
                           if (!saved) updated = System.currentTimeMillis();
                           else if (retries++ < 3) handler.postDelayed(reload, 15000);
                           servers = found;
+                      handler.postDelayed(() -> scan(), 1500);
                           SharedPreferences.Editor e = prefs.edit();
                           for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
                           e.apply();
@@ -1213,50 +1265,107 @@ jobs:
                   }).start();
               }
 
-              // Tests the best candidates from this phone before connecting.
+              final Map<String, Long> alive = new java.util.concurrent.ConcurrentHashMap<>();
+
+              // Tests many servers at once and connects as soon as a few good ones answer.
               void prepare() {
-                  List<String[]> list = new ArrayList<>();
-                  if (selected != null && servers.containsKey(selected)) list.addAll(servers.get(selected));
-                  else for (List<String[]> l : servers.values()) list.addAll(l);
-                  if (list.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
-                  list.sort((a, b) -> Double.compare(rank(b), rank(a)));
-                  String first = preferred != null ? preferred : prefs.getString("last", null);
+                  List<String[]> mine = new ArrayList<>(), others = new ArrayList<>();
+                  for (Map.Entry<String, List<String[]>> e : servers.entrySet())
+                      (e.getKey().equals(selected) ? mine : others).addAll(e.getValue());
+                  if (mine.isEmpty() && others.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
+                  others.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                  String first = preferred != null ? preferred : selected == null ? prefs.getString("last", null) : null;
+                  boolean country = !mine.isEmpty();
                   int ticket = ++generation;
                   wanted = true;
                   paint(1, "Testing servers...");
                   target = 30;
                   new Thread(() -> {
-                      List<String[]> top = new ArrayList<>(list.subList(0, Math.min(30, list.size())));
-                      java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(15);
-                      Map<String, Long> time = new java.util.concurrent.ConcurrentHashMap<>();
-                      for (String[] p : top) pool.execute(() -> time.put(p[1], probe(p)));
-                      pool.shutdown();
-                      try { pool.awaitTermination(6, java.util.concurrent.TimeUnit.SECONDS); }
-                      catch (InterruptedException ignored) { }
-                      top.sort((a, b) -> Long.compare(time.getOrDefault(a[1], 9000L), time.getOrDefault(b[1], 9000L)));
-                      top.addAll(list.subList(top.size(), list.size()));
-                      for (String[] p : list)
-                          if (p[1].equals(first)) { top.remove(p); top.add(0, p); break; }
+                      List<String[]> test = new ArrayList<>(mine);
+                      test.addAll(others.subList(0, Math.min(60, others.size())));
+                      java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(32);
+                      java.util.concurrent.CompletionService<String[]> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
+                      for (String[] p : test) done.submit(() -> { alive.put(p[1], probe(p)); return p; });
+                      List<String[]> good = new ArrayList<>(), spare = new ArrayList<>();
+                      long end = System.currentTimeMillis() + 4500;
+                      try {
+                          for (int n = 0; n < test.size(); n++) {
+                              java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
+                                  java.util.concurrent.TimeUnit.MILLISECONDS);
+                              if (next == null) break;
+                              String[] p = next.get();
+                              if (alive.get(p[1]) < 0) continue;
+                              (mine.contains(p) ? good : spare).add(p);
+                              if (country ? good.size() >= 3 && spare.size() >= 3 : spare.size() >= 5) break;
+                          }
+                      } catch (Exception ignored) { }
+                      pool.shutdownNow();
+                      List<String[]> order = new ArrayList<>(good);
+                      order.addAll(spare);
+                      if (order.isEmpty()) order.addAll(test);  // the test itself may be blocked
+                      for (String[] p : order)
+                          if (p[1].equals(first)) { order.remove(p); order.add(0, p); break; }
                       runOnUiThread(() -> {
                           if (ticket != generation) return;
-                          queue = top;
+                          queue = order;
                           connect();
                       });
                   }).start();
               }
 
-              // TCP connect time in ms. UDP servers cannot be tested, so they come after the reachable ones.
+              // Sends the first OpenVPN packet: only a working server answers it. Returns ms, or -1.
               long probe(String[] p) {
                   try {
                       String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
                       java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^remote (\\S+) (\\d+)").matcher(config);
-                      if (!config.contains("proto tcp") || !m.find()) return 5000;
+                      if (!m.find()) return -1;
+                      InetSocketAddress address = new InetSocketAddress(m.group(1), Integer.parseInt(m.group(2)));
+                      byte[] hello = new byte[14], session = new byte[8];
+                      new java.util.Random().nextBytes(session);
+                      hello[0] = 0x38;
+                      System.arraycopy(session, 0, hello, 1, 8);
                       long start = System.currentTimeMillis();
-                      try (Socket socket = new Socket()) {
-                          socket.connect(new InetSocketAddress(m.group(1), Integer.parseInt(m.group(2))), 2500);
+                      if (config.contains("proto tcp")) {
+                          try (Socket socket = new Socket()) {
+                              socket.connect(address, 1800);
+                              socket.setSoTimeout(1800);
+                              DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                              byte[] framed = new byte[16];
+                              framed[1] = 14;
+                              System.arraycopy(hello, 0, framed, 2, 14);
+                              out.write(framed);
+                              DataInputStream in = new DataInputStream(socket.getInputStream());
+                              in.readUnsignedShort();
+                              if (in.readUnsignedByte() >> 3 != 8) return -1;
+                          }
+                      } else {
+                          try (DatagramSocket socket = new DatagramSocket()) {
+                              socket.setSoTimeout(1800);
+                              socket.send(new DatagramPacket(hello, hello.length, address));
+                              DatagramPacket reply = new DatagramPacket(new byte[128], 128);
+                              socket.receive(reply);
+                              if ((reply.getData()[0] & 0xFF) >> 3 != 8) return -1;
+                          }
                       }
                       return System.currentTimeMillis() - start;
-                  } catch (Exception e) { return 9000; }
+                  } catch (Exception e) { return -1; }
+              }
+
+              // Checks every server in the background so that the list shows only working ones.
+              void scan() {
+                  if (active) return;
+                  List<String[]> all = new ArrayList<>();
+                  for (List<String[]> list : servers.values()) all.addAll(list);
+                  java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(24);
+                  for (String[] p : all) pool.execute(() -> { long ms = probe(p); if (!active) alive.put(p[1], ms); });
+                  pool.shutdown();
+              }
+
+              boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0; }
+
+              double speed(String[] p) {
+                  Long ms = alive.get(p[1]);
+                  return ms == null || ms < 0 ? rank(p) / 1e9 : 1000.0 / (ms + 1);
               }
 
               void connect() {
@@ -1268,18 +1377,20 @@ jobs:
                       current = p[1];
                       mapCode = p[6];
                       String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
-                      config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      config += "\nconnect-timeout 6\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
                           prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
                       cards();
                       wanted = true;
+                      if (selected != null && !p[5].equals(selected))
+                          Toast.makeText(this, tr("Country unavailable, using the fastest: ") + p[5], Toast.LENGTH_LONG).show();
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
                       if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 15000);
+                      handler.postDelayed(failover, 10000);
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
