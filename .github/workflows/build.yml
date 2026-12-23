@@ -68,6 +68,56 @@ jobs:
           git -C /tmp/flags checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
           mkdir -p $S/assets/flags
           for f in /tmp/flags/svg/??.svg; do rsvg-convert -w 320 "$f" -o $S/assets/flags/$(basename "$f" .svg).png; done
+          cat > $S/res/drawable/ic_globe.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3a9,9 0,1 0,0.01 0M3,12h18M12,3c5,5 5,13 0,18c-5,-5 -5,-13 0,-18"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_down.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,4v14M6,13l6,6l6,-6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_up.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,20v-14M6,11l6,-6l6,6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_data.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M5,6c0,-4 14,-4 14,0c0,4 -14,4 -14,0v12c0,4 14,4 14,0v-12M5,12c0,4 14,4 14,0"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_star.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3l2.7,5.6l6.1,0.8l-4.5,4.2l1.1,6.1l-5.4,-3l-5.4,3l1.1,-6.1l-4.5,-4.2l6.1,-0.8z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_clock.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3a9,9 0,1 0,0.01 0M12,7v5l4,2"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_bolt.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M13,2l-8,12h6l-1,8l9,-13h-6z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_gear.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,7h10M18,7h2M4,17h2M10,17h10M16,5a2,2 0,1 0,0.01 0M8,15a2,2 0,1 0,0.01 0"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_chart.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M5,20v-7M12,20v-16M19,20v-11"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_refresh.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M20,12a8,8 0,1 1,-2.5 -5.8M20,3v5h-5"/>
+          </vector>
+          EOF
           cat > $S/res/drawable/hiwa_icon.xml <<'EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
               <path android:fillColor="#141A3D" android:pathData="M30,0H78Q108,0 108,30V78Q108,108 78,108H30Q0,108 0,78V30Q0,0 30,0Z"/>
@@ -321,14 +371,22 @@ jobs:
 
 
               android.graphics.drawable.Drawable panel(int radius) {
-                  GradientDrawable edge = shape(radius, 0xFF02040C, 0xFF02040C);
-                  GradientDrawable face = shape(radius, 0xFF1D346A, 0xFF0B1531);
-                  face.setStroke(dp(1), 0xFF3D68AE);
-                  android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
-                      new android.graphics.drawable.Drawable[]{edge, face});
-                  layers.setLayerInset(0, 0, dp(5), 0, 0);
-                  layers.setLayerInset(1, 0, 0, 0, dp(5));
-                  return layers;
+                  GradientDrawable g = shape(radius, 0xFF171D2E, 0xFF121726);
+                  g.setStroke(dp(1), 0x1AFFFFFF);
+                  return g;
+              }
+
+              void icon(TextView t, int id, boolean top) {
+                  t.setCompoundDrawablesWithIntrinsicBounds(top ? 0 : id, top ? id : 0, 0, 0);
+                  t.setCompoundDrawablePadding(dp(top ? 4 : 8));
+              }
+
+              // A large first line with a small grey second line.
+              CharSequence two(String first, String second) {
+                  android.text.SpannableString text = new android.text.SpannableString(first + "\n" + second);
+                  text.setSpan(new android.text.style.RelativeSizeSpan(0.78f), first.length(), text.length(), 0);
+                  text.setSpan(new android.text.style.ForegroundColorSpan(0xFF8B94AB), first.length(), text.length(), 0);
+                  return text;
               }
 
               LinearLayout bar(ViewGroup parent, int top) {
@@ -354,30 +412,37 @@ jobs:
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
                   prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
-                  getWindow().setStatusBarColor(0xFF030917);
-                  getWindow().setNavigationBarColor(0xFF0A132C);
+                  getWindow().setStatusBarColor(0xFF0B0F1A);
+                  getWindow().setNavigationBarColor(0xFF121726);
                   LinearLayout screen = new LinearLayout(this);
                   screen.setOrientation(LinearLayout.VERTICAL);
-                  screen.setBackground(shape(0, 0xFF030917, 0xFF071433));
+                  screen.setBackgroundColor(0xFF0B0F1A);
                   screen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
                   ScrollView scroll = new ScrollView(this);
                   screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
                   LinearLayout root = column(scroll, new ViewGroup.LayoutParams(-1, -2));
 
-                  LinearLayout header = new LinearLayout(this);
-                  header.setGravity(Gravity.CENTER_VERTICAL);
-                  header.setPadding(dp(16), dp(14), dp(14), 0);
-                  root.addView(header);
-                                  android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN\nFast \u2022 Free \u2022 Simple");
-                  name.setSpan(new android.text.style.ForegroundColorSpan(0xFF18E0E6), 5, 8, 0);
-                  name.setSpan(new android.text.style.RelativeSizeSpan(0.5f), 8, name.length(), 0);
-                  TextView title = label(header, "", 24, 1);
+                  FrameLayout header = new FrameLayout(this);
+                  root.addView(header, box(-1, dp(60), 6, 16));
+                  TextView title = new TextView(this);
+                  android.text.SpannableString name = new android.text.SpannableString("Hiwa VPN");
+                  name.setSpan(new android.text.style.ForegroundColorSpan(0xFF6C8CFF), 5, 8, 0);
                   title.setText(name);
+                  title.setTextSize(23);
                   title.setTypeface(null, 1);
-                  TextView language = label(header, "\uD83C\uDF10 " + new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], 13, 0);
-                  language.setBackground(panel(12));
-                  language.setPadding(dp(10), dp(8), dp(10), dp(8));
+                  title.setTextColor(Color.WHITE);
+                  title.setGravity(Gravity.CENTER);
+                  header.addView(title, new FrameLayout.LayoutParams(-1, -1));
+                  TextView language = new TextView(this);
+                  language.setText(new String[]{"EN", "فا", "کو"}[prefs.getInt("lang", 0)]);
+                  language.setTextColor(Color.WHITE);
+                  language.setTextSize(13);
+                  language.setGravity(Gravity.CENTER);
+                  language.setBackground(panel(20));
+                  language.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  icon(language, R.drawable.ic_globe, false);
                   language.setOnClickListener(v -> chooseLanguage());
+                  header.addView(language, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
 
                   FrameLayout hero = new FrameLayout(this);
                   backdrop = new View(this) {
@@ -393,61 +458,59 @@ jobs:
                       v.animate().scaleX(size).scaleY(size).setDuration(90).start();
                       return false;
                   });
-                  hero.addView(ring, new FrameLayout.LayoutParams(dp(194), dp(194), Gravity.CENTER));
-                  root.addView(hero, box(-1, dp(232), 0, 0));
+                  hero.addView(ring, new FrameLayout.LayoutParams(dp(208), dp(208), Gravity.CENTER));
+                  root.addView(hero, box(-1, dp(236), 0, 0));
 
                   LinearLayout pill = new LinearLayout(this);
                   pill.setGravity(Gravity.CENTER);
-                  pill.setBackground(panel(20));
-                  pill.setPadding(dp(22), dp(10), dp(22), dp(10));
-                  root.addView(pill, box(-2, -2, 0, 24));
+                  root.addView(pill, box(-1, -2, 2, 24));
                   dot = new View(this);
-                  LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(dp(11), dp(11));
-                  d.rightMargin = dp(10);
+                  LinearLayout.LayoutParams d = new LinearLayout.LayoutParams(dp(9), dp(9));
+                  d.rightMargin = dp(9);
                   pill.addView(dot, d);
                   status = label(pill, "", 16, 0);
 
-                  LinearLayout stats = bar(root, 14);
-                  dl = label(stats, "", 14, 1);
-                  ul = label(stats, "", 14, 1);
-                  total = label(stats, "", 14, 1);
-                  meters(0, 0, 0);
-
-                  LinearLayout place = bar(root, 12);
+                  LinearLayout place = bar(root, 14);
                   flag = new ImageView(this);
-                  place.addView(flag, new LinearLayout.LayoutParams(dp(54), dp(38)));
+                  place.addView(flag, new LinearLayout.LayoutParams(dp(46), dp(32)));
                   location = label(place, "", 17, 1);
-                  label(place, "\u25BE", 22, 0);
+                  TextView arrow = label(place, "\u203A", 28, 0);
+                  arrow.setTextColor(0xFF8B94AB);
                   place.setOnClickListener(v -> pick());
 
-                  LinearLayout pair = new LinearLayout(this);
-                  root.addView(pair, box(-1, -2, 12, 8));
-                  half(pair, "\u2B50  " + tr("Favorites"), () -> showFavorites());
-                  half(pair, "\uD83D\uDD58  " + tr("Recent"), () -> showRecent());
+                  LinearLayout stats = bar(root, 10);
+                  dl = label(stats, "", 16, 1);
+                  ul = label(stats, "", 16, 1);
+                  total = label(stats, "", 16, 1);
+                  icon(dl, R.drawable.ic_down, true);
+                  icon(ul, R.drawable.ic_up, true);
+                  icon(total, R.drawable.ic_data, true);
+                  meters(0, 0, 0);
 
-                  LinearLayout auto = bar(root, 12);
-                  label(auto, "\uD83D\uDEE1\uFE0F", 24, 0);
-                  autoText = label(auto, tr("Auto connect") + "\n" + tr("Connect when the app opens"), 14, 1);
+                  LinearLayout pair = new LinearLayout(this);
+                  root.addView(pair, box(-1, -2, 10, 8));
+                  half(pair, R.drawable.ic_star, "Favorites", () -> showFavorites());
+                  half(pair, R.drawable.ic_clock, "Recent", () -> showRecent());
+
+                  LinearLayout auto = bar(root, 10);
+                  ((LinearLayout.LayoutParams) auto.getLayoutParams()).bottomMargin = dp(14);
+                  autoText = label(auto, "", 15, 1);
+                  autoText.setText(two(tr("Auto connect"), tr("Connect when the app opens")));
+                  autoText.setGravity(Gravity.START);
+                  icon(autoText, R.drawable.ic_bolt, false);
                   Switch toggleAuto = new Switch(this);
                   toggleAuto.setChecked(prefs.getBoolean("auto", false));
-                  toggleAuto.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("auto", on).apply());
+                  toggleAuto.setOnCheckedChangeListener((view, on) -> prefs.edit().putBoolean("auto", on).apply());
                   auto.addView(toggleAuto);
 
-                  LinearLayout kill = bar(root, 12);
-                  label(kill, "\uD83D\uDD12", 24, 0);
-                  label(kill, "Kill Switch\n" + tr("Set in Android settings"), 14, 1);
-                  label(kill, "\u203A", 26, 0);
-                  kill.setOnClickListener(v -> killSwitch());
-                  text(root, tr("Volunteer servers. Avoid banking."), 11, 0xFF6F7FA8).setPadding(dp(20), dp(14), dp(20), dp(16));
-
                   LinearLayout nav = new LinearLayout(this);
-                  nav.setBackground(panel(22));
-                  nav.setPadding(0, dp(8), 0, dp(8));
+                  nav.setBackgroundColor(0xFF121726);
+                  nav.setPadding(0, dp(10), 0, dp(8));
                   screen.addView(nav);
-                  item(nav, "\u2699\uFE0F", "Settings", () -> settings());
-                  item(nav, "\u2B50", "Favorites", () -> showFavorites());
-                  item(nav, "\uD83D\uDCCA", "Statistics", () -> statistics());
-                  item(nav, "\uD83D\uDD04", "Update", () -> { load(); checkUpdate(); });
+                  item(nav, R.drawable.ic_gear, "Settings", () -> settings());
+                  item(nav, R.drawable.ic_star, "Favorites", () -> showFavorites());
+                  item(nav, R.drawable.ic_chart, "Statistics", () -> statistics());
+                  item(nav, R.drawable.ic_refresh, "Update", () -> { load(); checkUpdate(); });
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
                       public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
@@ -475,22 +538,29 @@ jobs:
                   if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
               }
 
-              void half(LinearLayout row, String value, Runnable action) {
-                  TextView t = label(row, value, 14, 1);
-                  t.setBackground(panel(18));
-                  t.setPadding(0, dp(15), 0, dp(15));
-                  ((LinearLayout.LayoutParams) t.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
+              void half(LinearLayout row, int image, String value, Runnable action) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setGravity(Gravity.CENTER);
+                  box.setBackground(panel(16));
+                  box.setPadding(0, dp(13), 0, dp(13));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                  lp.setMargins(dp(6), 0, dp(6), 0);
+                  row.addView(box, lp);
+                  icon(label(box, tr(value), 14, 0), image, false);
+                  box.setOnClickListener(v -> action.run());
+              }
+
+              void item(LinearLayout nav, int image, String value, Runnable action) {
+                  TextView t = label(nav, tr(value), 11, 1);
+                  t.setTextColor(0xFF8B94AB);
+                  icon(t, image, true);
                   t.setOnClickListener(v -> action.run());
               }
 
-              void item(LinearLayout nav, String icon, String value, Runnable action) {
-                  label(nav, icon + "\n" + tr(value), 12, 1).setOnClickListener(v -> action.run());
-              }
-
               void meters(double down, double up, double used) {
-                  dl.setText(String.format(Locale.US, "\u2B07\uFE0F\n%.1f KB/s\n", down) + tr("Download"));
-                  ul.setText(String.format(Locale.US, "\u2B06\uFE0F\n%.1f KB/s\n", up) + tr("Upload"));
-                  total.setText(String.format(Locale.US, "\uD83D\uDCBE\n%.2f MB\n", used) + tr("Total used"));
+                  dl.setText(two(String.format(Locale.US, "%.0f KB/s", down), tr("Download")));
+                  ul.setText(two(String.format(Locale.US, "%.0f KB/s", up), tr("Upload")));
+                  total.setText(two(String.format(Locale.US, "%.1f MB", used), tr("Total used")));
               }
 
               // A list of languages, each with its own switch.
@@ -582,6 +652,7 @@ jobs:
                   setting(box, sheet, "\uD83D\uDCF1", "Skip apps",
                       String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
                   setting(box, sheet, "\uD83D\uDD12", "Kill Switch", tr("Set in Android settings"), () -> killSwitch());
+                  text(box, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
                   sheet.setContentView(box);
                   android.view.Window window = sheet.getWindow();
                   window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -634,9 +705,7 @@ jobs:
               void cards() {
                   String place = selected != null ? selected : tr("Smart Location");
                   String note = selected != null ? tr("Selected Location") : "\u26A1 " + tr("Fastest server");
-                  android.text.SpannableString both = new android.text.SpannableString(place + "\n" + note);
-                  both.setSpan(new android.text.style.RelativeSizeSpan(0.75f), place.length(), both.length(), 0);
-                  location.setText(both);
+                  location.setText(two(place, note));
                   location.setGravity(Gravity.START);
                   location.setPadding(dp(14), 0, 0, 0);
                   String code = selected != null ? prefs.getString("code:" + selected, "") : state == 2 ? mapCode : "";
@@ -652,7 +721,7 @@ jobs:
                   float fit = width / (float) dp(232);
                   c.scale(fit, fit);
                   float m = dp(116), r = dp(78);
-                  int main = state == 2 ? 0xFF25F4B0 : state == 1 ? 0xFFFF7AD9 : 0xFF25E6FF;
+                  int main = state == 2 ? 0xFF2ED3A0 : state == 1 ? 0xFFFFC15A : 0xFF6C8CFF;
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                   p.setShader(new RadialGradient(m, m + dp(92), dp(80), 0x99000000, 0, Shader.TileMode.CLAMP));
                   c.save();
@@ -663,7 +732,7 @@ jobs:
                       new float[]{0.62f, 0.74f, 1f}, Shader.TileMode.CLAMP));
                   c.drawCircle(m, m, dp(116), p);
                   p.setShader(new RadialGradient(m - r * 0.3f, m - r * 0.5f, r * 1.8f,
-                      new int[]{0x66BFE8FF, 0x33306AB8, 0x99040A20}, null, Shader.TileMode.CLAMP));
+                      new int[]{0x55FFFFFF, main & 0x00FFFFFF | 0x40000000, 0xCC121726}, null, Shader.TileMode.CLAMP));
                   c.drawCircle(m, m, r, p);
                   p.setStyle(Paint.Style.STROKE);
                   p.setStrokeWidth(dp(4));
@@ -675,7 +744,7 @@ jobs:
                   c.drawOval(m - r * 0.68f, m - r * 0.93f, m + r * 0.68f, m - r * 0.12f, p);
                   p.setShader(null);
                   if (state == 1) shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
-                  int[] colors = {0xFF22F2FF, 0xFF4D8CFF, 0xFFB45CFF, 0xFFFF5CC8, 0xFF25F4B0};
+                  int[] colors = {0xFF6C8CFF, 0xFF5FD4FF, 0xFF2ED3A0, 0xFFFFC15A, 0xFF6C8CFF};
                   android.animation.ArgbEvaluator mix = new android.animation.ArgbEvaluator();
                   for (int i = 0; state != 2 && i < 60; i++) {
                       double angle = Math.toRadians(i * 6 - 90);
@@ -729,10 +798,10 @@ jobs:
                   c.translate((width - 3600 * scale) / 2, (height - 1430 * scale) / 2 - dp(14));
                   c.scale(scale, scale);
                   Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  fill.setShader(new LinearGradient(0, 0, 0, 1430, 0xFF2F78D6, 0xFF123A7A, Shader.TileMode.CLAMP));
+                  fill.setShader(new LinearGradient(0, 0, 0, 1430, 0xFF2A3452, 0xFF1A2136, Shader.TileMode.CLAMP));
                   line.setStyle(Paint.Style.STROKE);
                   line.setStrokeWidth(3);
-                  line.setColor(0x663C8CE0);
+                  line.setColor(0x33000000);
                   for (Path path : shapes) {
                       c.drawPath(path, fill);
                       c.drawPath(path, line);
@@ -750,25 +819,7 @@ jobs:
                           }
                       } catch (Exception ignored) { }
                   }
-                  int[][] cities = {{580, 480}, {1060, 420}, {1330, 1090}, {1800, 340}, {1940, 500}, {2350, 600}, {2840, 660}, {3190, 500}, {3310, 1190}};
-                  Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  line.setColor(0x5538C8FF);
-                  for (int i = 0; i < cities.length; i++) {
-                      float x = cities[i][0], y = cities[i][1];
-                      if (i > 0) c.drawLine(cities[i - 1][0], cities[i - 1][1], x, y, line);
-                      glow.setShader(new RadialGradient(x, y, 55, 0xFF8FF4FF, 0x0018C8F0, Shader.TileMode.CLAMP));
-                      c.drawCircle(x, y, 55, glow);
-                  }
                   c.restore();
-                  for (int i = 0; i < 2; i++) {
-                      Path wave = new Path();
-                      float y = height - dp(34) + i * dp(12);
-                      wave.moveTo(0, y - dp(26));
-                      wave.quadTo(width / 2f, y + dp(30), width, y - dp(26));
-                      line.setStrokeWidth(dp(3 - i));
-                      line.setShader(new LinearGradient(0, 0, width, 0, 0xFF5B46FF, 0xFF12D6F5, Shader.TileMode.CLAMP));
-                      c.drawPath(wave, line);
-                  }
               }
 
               void paint(int state, String message) {
@@ -1306,6 +1357,20 @@ jobs:
                   boolean country = !mine.isEmpty();
                   int ticket = ++generation;
                   wanted = true;
+                  // servers already known to work: connect at once, without testing again
+                  List<String[]> known = new ArrayList<>(country ? mine : others);
+                  known.removeIf(x -> { Long ms = alive.get(x[1]); return ms == null || ms < 0; });
+                  if (!known.isEmpty()) {
+                      known.sort((x, y) -> Double.compare(score(y), score(x)));
+                      for (String[] x : known) if (x[1].equals(first)) { known.remove(x); known.add(0, x); break; }
+                      List<String[]> backup = new ArrayList<>(others);
+                      backup.removeAll(known);
+                      queue = new ArrayList<>(known.subList(0, Math.min(country ? 3 : 6, known.size())));
+                      queue.addAll(backup);
+                      paint(1, "Connecting...");
+                      connect();
+                      return;
+                  }
                   paint(1, "Testing servers...");
                   target = 30;
                   new Thread(() -> {
@@ -1315,7 +1380,7 @@ jobs:
                       java.util.concurrent.CompletionService<String[]> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
                       for (String[] p : test) done.submit(() -> { alive.put(p[1], probe(p)); return p; });
                       List<String[]> good = new ArrayList<>(), spare = new ArrayList<>();
-                      long end = System.currentTimeMillis() + 4500;
+                      long end = System.currentTimeMillis() + 3000;
                       try {
                           for (int n = 0; n < test.size(); n++) {
                               java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
@@ -1324,10 +1389,13 @@ jobs:
                               String[] p = next.get();
                               if (alive.get(p[1]) < 0) continue;
                               (mine.contains(p) ? good : spare).add(p);
-                              if (country ? good.size() >= 3 && spare.size() >= 3 : spare.size() >= 5) break;
+                              // once one fitting server answers, wait only a moment for better ones
+                              if (country ? !good.isEmpty() : !spare.isEmpty()) end = Math.min(end, System.currentTimeMillis() + 300);
                           }
                       } catch (Exception ignored) { }
                       pool.shutdownNow();
+                      good.sort((x, y) -> Double.compare(score(y), score(x)));
+                      spare.sort((x, y) -> Double.compare(score(y), score(x)));
                       List<String[]> order = new ArrayList<>(good);
                       order.addAll(spare);
                       if (order.isEmpty()) order.addAll(test);  // the test itself may be blocked
@@ -1355,8 +1423,8 @@ jobs:
                       long start = System.currentTimeMillis();
                       if (config.contains("proto tcp")) {
                           try (Socket socket = new Socket()) {
-                              socket.connect(address, 1800);
-                              socket.setSoTimeout(1800);
+                              socket.connect(address, 1200);
+                              socket.setSoTimeout(1200);
                               DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                               byte[] framed = new byte[16];
                               framed[1] = 14;
@@ -1368,7 +1436,7 @@ jobs:
                           }
                       } else {
                           try (DatagramSocket socket = new DatagramSocket()) {
-                              socket.setSoTimeout(1800);
+                              socket.setSoTimeout(1200);
                               socket.send(new DatagramPacket(hello, hello.length, address));
                               DatagramPacket reply = new DatagramPacket(new byte[128], 128);
                               socket.receive(reply);
@@ -1389,7 +1457,15 @@ jobs:
                   pool.shutdown();
               }
 
-              boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0; }
+              // Fast from here and high capacity.
+              double score(String[] p) {
+                  Long ms = alive.get(p[1]);
+                  double capacity = 1;
+                  try { capacity += Double.parseDouble(p[4]); } catch (Exception ignored) { }
+                  return ms == null || ms < 0 ? 0 : Math.sqrt(capacity) / (ms + 60);
+              }
+
+              boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
 
               double speed(String[] p) {
                   Long ms = alive.get(p[1]);
@@ -1405,20 +1481,23 @@ jobs:
                       current = p[1];
                       mapCode = p[6];
                       String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
-                      config += "\nconnect-timeout 6\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      config += "\nconnect-timeout 4\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
                           prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
                       cards();
                       wanted = true;
-                      if (selected != null && !p[5].equals(selected))
+                      if (selected != null && !p[5].equals(selected)) {
                           Toast.makeText(this, tr("Country unavailable, using the fastest: ") + p[5], Toast.LENGTH_LONG).show();
+                          selected = null;
+                          cards();
+                      }
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
                       if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 10000);
+                      handler.postDelayed(failover, 7000);
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
