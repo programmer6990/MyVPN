@@ -377,7 +377,7 @@ jobs:
                   TextView language = label(header, "\uD83C\uDF10 " + new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], 13, 0);
                   language.setBackground(panel(12));
                   language.setPadding(dp(10), dp(8), dp(10), dp(8));
-                  language.setOnClickListener(v -> nextLanguage());
+                  language.setOnClickListener(v -> chooseLanguage());
 
                   FrameLayout hero = new FrameLayout(this);
                   backdrop = new View(this) {
@@ -493,9 +493,37 @@ jobs:
                   total.setText(String.format(Locale.US, "\uD83D\uDCBE\n%.2f MB\n", used) + tr("Total used"));
               }
 
-              void nextLanguage() {
-                  prefs.edit().putInt("lang", (prefs.getInt("lang", 0) + 1) % 3).apply();
-                  recreate();
+              // A list of languages, each with its own switch.
+              void chooseLanguage() {
+                  Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setBackground(panel(26));
+                  box.setPadding(0, dp(8), 0, dp(22));
+                  text(box, tr("Language"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
+                  String[] names = {"English", "فارسی", "کوردی"};
+                  for (int i = 0; i < names.length; i++) {
+                      final int lang = i;
+                      LinearLayout row = bar(box, 10);
+                      label(row, names[i], 17, 1).setGravity(Gravity.START);
+                      Switch pick = new Switch(this);
+                      pick.setChecked(prefs.getInt("lang", 0) == lang);
+                      row.addView(pick);
+                      row.setOnClickListener(v -> pick.setChecked(true));
+                      pick.setOnCheckedChangeListener((view, on) -> {
+                          if (!on) { view.setChecked(prefs.getInt("lang", 0) == lang); return; }
+                          if (prefs.getInt("lang", 0) == lang) return;
+                          prefs.edit().putInt("lang", lang).apply();
+                          sheet.dismiss();
+                          recreate();
+                      });
+                  }
+                  sheet.setContentView(box);
+                  android.view.Window window = sheet.getWindow();
+                  window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                  window.setGravity(Gravity.BOTTOM);
+                  sheet.show();
+                  window.setLayout(-1, -2);
               }
 
               AlertDialog.Builder dialog(String title) {
@@ -550,7 +578,7 @@ jobs:
                   box.setBackground(panel(26));
                   box.setPadding(0, dp(8), 0, dp(22));
                   text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
-                  setting(box, sheet, "\uD83C\uDF10", "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> nextLanguage());
+                  setting(box, sheet, "\uD83C\uDF10", "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
                   setting(box, sheet, "\uD83D\uDCF1", "Skip apps",
                       String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
                   setting(box, sheet, "\uD83D\uDD12", "Kill Switch", tr("Set in Android settings"), () -> killSwitch());
@@ -649,7 +677,7 @@ jobs:
                   if (state == 1) shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
                   int[] colors = {0xFF22F2FF, 0xFF4D8CFF, 0xFFB45CFF, 0xFFFF5CC8, 0xFF25F4B0};
                   android.animation.ArgbEvaluator mix = new android.animation.ArgbEvaluator();
-                  for (int i = 0; i < 60; i++) {
+                  for (int i = 0; state != 2 && i < 60; i++) {
                       double angle = Math.toRadians(i * 6 - 90);
                       float x = m + (float) Math.cos(angle) * dp(98), y = m + (float) Math.sin(angle) * dp(98);
                       boolean lit = state == 2 || state == 1 && i < shown * 0.6f;
