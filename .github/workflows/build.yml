@@ -11,50 +11,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17'}
-      - uses: gradle/actions/setup-gradle@v4
-        with: {gradle-version: '8.7'}
+        with: {distribution: temurin, java-version: '21'}
       - name: Create project
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          git clone -q https://github.com/schwabe/ics-openvpn /tmp/ics
-          git -C /tmp/ics checkout -q 406ca60e28a6a927064539c32f97a0b6839f8d3f
-          A=app/src/main/aidl/de/blinkt/openvpn/api
-          J=app/src/main/java/de/blinkt/openvpn/api
-          M=app/src/main/java/my/vpn
-          mkdir -p $A $J $M
-          cp /tmp/ics/main/src/main/aidl/de/blinkt/openvpn/api/{IOpenVPNAPIService,IOpenVPNStatusCallback,APIVpnProfile}.aidl $A/
-          cp /tmp/ics/main/src/main/java/de/blinkt/openvpn/api/APIVpnProfile.java $J/
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          include ':app'
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.5.2' }
-          android {
-              namespace 'my.vpn'
-              compileSdk 34
-              defaultConfig { applicationId 'my.vpn'; minSdk 24; targetSdk 34; versionCode 17; versionName '1.0' }
-              buildFeatures { aidl true }
-          }
-          EOF
-
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/icon.xml <<'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#141A3D" android:pathData="M30,0H78Q108,0 108,30V78Q108,108 78,108H30Q0,108 0,78V30Q0,0 30,0Z"/>
-              <path android:fillColor="#6C5CFF" android:pathData="M54,14L88,27V52C88,74 74,88 54,96C34,88 20,74 20,52V27Z"/>
-              <path android:fillColor="#00D6B4" android:pathData="M54,14L88,27V52C88,74 74,88 54,96Z"/>
-              <path android:fillColor="#FFFFFF" android:pathData="M37,34H47V49H61V34H71V76H61V59H47V76H37Z"/>
-          </vector>
-          EOF
-          cat > app/src/main/res/drawable/power.xml <<'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="24" android:viewportHeight="24">
-              <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,3V12M7,6.3A8,8 0,1 0,17 6.3"/>
-          </vector>
-          EOF
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq swig librsvg2-bin
+          git init -q ics
+          git -C ics remote add origin https://github.com/schwabe/ics-openvpn
+          git -C ics fetch -q --depth 1 origin 406ca60e28a6a927064539c32f97a0b6839f8d3f
+          git -C ics checkout -q FETCH_HEAD
+          git -C ics submodule update -q --init --recursive --depth 1
+          S=ics/main/src/skeleton
+          mkdir -p $S/java/my/vpn $S/res/drawable $S/assets
           cat > maps.py <<'EOF'
           import json,math,sys
           out=[]
@@ -92,29 +62,78 @@ jobs:
           open(sys.argv[2].replace('maps','world'),'w').write('\n'.join(world))
           EOF
           curl -fsSL --retry 3 https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson -o world.json
-          mkdir -p app/src/main/assets
-          python3 maps.py world.json app/src/main/assets/maps.txt
+          mkdir -p $S/assets
+          python3 maps.py world.json $S/assets/maps.txt
           git clone -q https://github.com/hampusborgos/country-flags /tmp/flags
           git -C /tmp/flags checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
-          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
-          mkdir -p app/src/main/assets/flags
-          for f in /tmp/flags/svg/??.svg; do rsvg-convert -w 320 "$f" -o app/src/main/assets/flags/$(basename "$f" .svg).png; done
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <queries><package android:name="de.blinkt.openvpn"/></queries>
-              <application android:label="Hiwa VPN" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+          mkdir -p $S/assets/flags
+          for f in /tmp/flags/svg/??.svg; do rsvg-convert -w 320 "$f" -o $S/assets/flags/$(basename "$f" .svg).png; done
+          cat > $S/res/drawable/hiwa_icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#141A3D" android:pathData="M30,0H78Q108,0 108,30V78Q108,108 78,108H30Q0,108 0,78V30Q0,0 30,0Z"/>
+              <path android:fillColor="#6C5CFF" android:pathData="M54,14L88,27V52C88,74 74,88 54,96C34,88 20,74 20,52V27Z"/>
+              <path android:fillColor="#00D6B4" android:pathData="M54,14L88,27V52C88,74 74,88 54,96Z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M37,34H47V49H61V34H71V76H61V59H47V76H37Z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/hiwa_power.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,3V12M7,6.3A8,8 0,1 0,17 6.3"/>
+          </vector>
+          EOF
+          cat > $S/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+              <application android:label="Hiwa VPN" android:icon="@drawable/hiwa_icon" android:roundIcon="@drawable/hiwa_icon"
+                      tools:replace="android:label,android:icon,android:roundIcon">
+                  <activity android:name="my.vpn.MainActivity" android:exported="true" android:launchMode="singleTop"
+                          android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service android:name="my.vpn.Tile" android:label="Hiwa VPN" android:icon="@drawable/hiwa_power" android:exported="true"
+                          android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+                      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+                  </service>
+                  <activity android:name="de.blinkt.openvpn.activities.NotImplemented" android:exported="false"/>
+                  <activity-alias android:name="de.blinkt.openvpn.activities.LogWindow" android:exported="false"
+                          android:targetActivity="de.blinkt.openvpn.activities.NotImplemented"/>
+                  <activity-alias android:name="de.blinkt.openvpn.activities.Req" android:exported="false"
+                          android:targetActivity="de.blinkt.openvpn.activities.NotImplemented"/>
+                  <service android:name="de.blinkt.openvpn.api.ExternalOpenVPNService" tools:node="remove"/>
+                  <activity android:name="de.blinkt.openvpn.api.GrantPermissionsActivity" tools:node="remove"/>
+                  <activity android:name="de.blinkt.openvpn.api.ConfirmDialog" tools:node="remove"/>
+                  <activity android:name="de.blinkt.openvpn.api.RemoteAction" tools:node="remove"/>
+                  <activity android:name="de.blinkt.openvpn.LaunchVPN" android:exported="false" tools:replace="android:exported"/>
+                  <activity-alias android:name="de.blinkt.openvpn.api.ConnectVPN" tools:node="remove"/>
+                  <activity-alias android:name="de.blinkt.openvpn.api.DisconnectVPN" tools:node="remove"/>
+                  <activity-alias android:name="de.blinkt.openvpn.api.PauseVPN" tools:node="remove"/>
+                  <activity-alias android:name="de.blinkt.openvpn.api.ResumeVPN" tools:node="remove"/>
+                  <activity-alias android:name="de.blinkt.openvpn.api.SetDefaultVPN" tools:node="remove"/>
               </application>
           </manifest>
           EOF
+          cat > $S/java/my/vpn/Tile.java <<'EOF'
+          package my.vpn;
 
-          cat > $M/MainActivity.java <<'EOF'
+          import android.app.PendingIntent;
+          import android.content.Intent;
+
+          public class Tile extends android.service.quicksettings.TileService {
+              public void onClick() {
+                  Intent i = new Intent(this, MainActivity.class).putExtra("toggle", true)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  if (android.os.Build.VERSION.SDK_INT >= 34)
+                      startActivityAndCollapse(PendingIntent.getActivity(this, 0, i,
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                  else startActivityAndCollapse(i);
+              }
+          }
+          EOF
+          cat > $S/java/my/vpn/MainActivity.java <<'EOF'
           package my.vpn;
 
           import android.app.*;
@@ -125,13 +144,16 @@ jobs:
           import android.util.Base64;
           import android.view.*;
           import android.widget.*;
-          import de.blinkt.openvpn.api.*;
+          import android.net.VpnService;
+          import de.blinkt.openvpn.R;
+          import de.blinkt.openvpn.VpnProfile;
+          import de.blinkt.openvpn.core.*;
           import java.io.*;
           import java.net.*;
           import java.util.*;
 
           public class MainActivity extends Activity {
-              IOpenVPNAPIService api;
+              IOpenVPNServiceInternal engine;
               TextView status, location, recent1, recent2;
               ImageView power;
               Map<String, List<String[]>> servers = new TreeMap<>();
@@ -139,7 +161,10 @@ jobs:
               String selected;
               boolean active;
               int attempt = 0, tries = 0;
-              boolean wanted, loading;
+              boolean wanted, loading, toggleAsked, autoDone, updateShown;
+              TextView speed;
+              long lastBytes, lastTime, used;
+              int waits;
               View ring, backdrop;
               int state;
               float shown, target;
@@ -165,8 +190,8 @@ jobs:
                   }
               };
 
-              IOpenVPNStatusCallback callback = new IOpenVPNStatusCallback.Stub() {
-                  public void newStatus(String uuid, String state, String message, String level) {
+              final VpnStatus.StateListener listener = new VpnStatus.StateListener() {
+                  public void updateState(String state, String log, int res, ConnectionStatus level, Intent intent) {
                       runOnUiThread(() -> {
                           if (state.equals("WAIT") || state.equals("RESOLVE") || state.equals("TCP_CONNECT")) target = Math.max(target, 45);
                       if (state.equals("AUTH")) target = Math.max(target, 60);
@@ -179,19 +204,58 @@ jobs:
                           else paint(1, "Connecting...");
                       });
                   }
+                  public void setConnectedVPN(String uuid) { }
               };
 
-              ServiceConnection connection = new ServiceConnection() {
-                  public void onServiceConnected(ComponentName n, IBinder b) {
-                      api = IOpenVPNAPIService.Stub.asInterface(b);
-                      try {
-                          Intent i = api.prepare(getPackageName());
-                          if (i != null) startActivityForResult(i, 1);
-                          else register();
-                      } catch (Exception e) { show("خطا: " + e.getMessage()); }
-                  }
-                  public void onServiceDisconnected(ComponentName n) { api = null; }
+              final ServiceConnection connection = new ServiceConnection() {
+                  public void onServiceConnected(ComponentName n, IBinder b) { engine = IOpenVPNServiceInternal.Stub.asInterface(b); }
+                  public void onServiceDisconnected(ComponentName n) { engine = null; }
               };
+
+              final VpnStatus.ByteCountListener bytes = (in, out, diffIn, diffOut) -> runOnUiThread(() -> {
+                  if (speed != null && state == 2) speed.setText(String.format(Locale.US, "%.0f KB/s  \u2022  %.1f MB used",
+                      (diffIn + diffOut) / 1024.0 / OpenVPNManagement.mBytecountInterval, (in + out) / 1048576.0));
+              });
+
+              void startEngine(String config) throws Exception {
+                  ConfigParser parser = new ConfigParser();
+                  parser.parseConfig(new StringReader(config));
+                  VpnProfile profile = parser.convertProfile();
+                  profile.mName = "Hiwa VPN";
+                  profile.mAllowedAppsVpn = new HashSet<>(prefs.getStringSet("excluded", new HashSet<>()));
+                  profile.mAllowedAppsVpnAreDisallowed = true;
+                  int problem = profile.checkProfile(this);
+                  if (problem != R.string.no_error_found) throw new Exception(getString(problem));
+                  ProfileManager.setTemporaryProfile(this, profile);
+                  VPNLaunchHelper.startOpenVpn(profile, this, "Hiwa VPN", true);
+              }
+
+              void stopEngine() throws Exception {
+                  ProfileManager.setConnectedVpnProfileDisconnected(this);
+                  if (engine != null) engine.stopVPN(false);
+              }
+
+              // Apps picked here use the normal connection, outside the VPN.
+              void excludeApps() {
+                  Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  Map<String, String> apps = new TreeMap<>();
+                  for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(launcher, 0))
+                      if (!r.activityInfo.packageName.equals(getPackageName()))
+                          apps.put(r.loadLabel(getPackageManager()) + "\n" + r.activityInfo.packageName, r.activityInfo.packageName);
+                  String[] names = apps.keySet().toArray(new String[0]);
+                  Set<String> picked = new HashSet<>(prefs.getStringSet("excluded", new HashSet<>()));
+                  boolean[] checked = new boolean[names.length];
+                  for (int i = 0; i < names.length; i++) checked[i] = picked.contains(apps.get(names[i]));
+                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                      .setTitle("Apps that skip the VPN")
+                      .setMultiChoiceItems(names, checked, (d, i, on) -> {
+                          if (on) picked.add(apps.get(names[i])); else picked.remove(apps.get(names[i]));
+                      })
+                      .setPositiveButton("Save", (d, i) -> {
+                          prefs.edit().putStringSet("excluded", picked).apply();
+                          if (active) Toast.makeText(this, "Reconnect to apply", Toast.LENGTH_LONG).show();
+                      }).show();
+              }
 
               int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
@@ -256,7 +320,7 @@ jobs:
                   text(header, "Fast \u2022 Free \u2022 Simple", 13, 0xFF7FE7D6);
 
                   power = new ImageView(this);
-                  power.setImageResource(R.drawable.power);
+                  power.setImageResource(R.drawable.hiwa_power);
                   power.setPadding(dp(48), dp(48), dp(48), dp(48));
                   power.setElevation(dp(18));
                   power.setOnClickListener(v -> toggle());
@@ -288,15 +352,28 @@ jobs:
                   };
                   backdrop.setMinimumHeight(dp(170));
                   root.addView(backdrop, new LinearLayout.LayoutParams(-1, 0, 1));
+                  options(root);
+                  status.addTextChangedListener(new android.text.TextWatcher() {
+                      public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+                      public void onTextChanged(CharSequence c, int a, int b, int d) { }
+                      public void afterTextChanged(android.text.Editable e) {
+                          String translated = tr(e.toString());
+                          if (!translated.equals(e.toString())) status.setText(translated);
+                      }
+                  });
+                  toggleAsked = getIntent().getBooleanExtra("toggle", false);
+                  getIntent().removeExtra("toggle");
+                  handler.postDelayed(autoStart, 2000);
+                  if (!updateShown) { updateShown = true; checkUpdate(); }
                   setContentView(scroll);
                   paint(0, "Not connected");
                   cards();
 
-                  Intent i = new Intent("de.blinkt.openvpn.api.IOpenVPNAPIService");
-                  i.setPackage("de.blinkt.openvpn");
-                  if (!bindService(i, connection, BIND_AUTO_CREATE))
-                      show("Install OpenVPN for Android first");
-                  }
+                  VpnStatus.addStateListener(listener);
+                  VpnStatus.addByteCountListener(bytes);
+                  bindService(new Intent(this, OpenVPNService.class).setAction(OpenVPNService.START_SERVICE), connection, BIND_AUTO_CREATE);
+                  if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
+              }
 
               protected void onResume() {
                   super.onResume();
@@ -438,6 +515,98 @@ jobs:
                   } catch (Exception ignored) { }
               }
 
+              static final String[][] WORDS = {
+                      {"Not connected", "وصل نیست", "پەیوەست نییە"},
+                      {"Connected", "وصل شد", "پەیوەست بوو"},
+                      {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
+                      {"Testing servers...", "در حال تست سرورها...", "تاقیکردنەوەی سێرڤەرەکان..."},
+                      {"Trying next server...", "امتحان سرور بعدی...", "سێرڤەری داهاتوو..."},
+                      {"Loading servers...", "دریافت سرورها...", "هێنانی سێرڤەرەکان..."},
+                      {"Could not load servers", "سرورها دریافت نشد", "سێرڤەرەکان نەهاتن"},
+                      {"Using saved servers", "لیست ذخیره‌شده", "لیستی پاشەکەوتکراو"},
+                      {"No server responded. Try another country", "سروری پاسخ نداد. کشور دیگری را امتحان کنید", "هیچ سێرڤەرێک وەڵامی نەدایەوە"}
+              };
+
+              // Translates the first line of a status message into the chosen language.
+              String tr(String text) {
+                  int lang = prefs.getInt("lang", 0);
+                  String[] parts = text.split("\n", 2);
+                  if (lang > 0) for (String[] w : WORDS)
+                      if (w[0].equals(parts[0])) parts[0] = w[lang];
+                  return String.join("\n", parts);
+              }
+
+              Set<String> favorites() { return new HashSet<>(prefs.getStringSet("fav", new HashSet<>())); }
+
+              TextView option(LinearLayout row, String value, Runnable action) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextColor(0xFF7FE7D6);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(4), dp(10), dp(4), dp(10));
+                  t.setOnClickListener(v -> action.run());
+                  row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+                  return t;
+              }
+
+              void options(LinearLayout root) {
+                  speed = text(root, "", 13, 0xFF8A8A9E);
+                  LinearLayout row = new LinearLayout(this);
+                  root.addView(row, box(-1, -2, 4, 12));
+                  int lang = prefs.getInt("lang", 0);
+                  option(row, new String[]{"English", "فارسی", "کوردی"}[lang], () -> {
+                      prefs.edit().putInt("lang", (lang + 1) % 3).apply();
+                      recreate();
+                  });
+                  boolean auto = prefs.getBoolean("auto", false);
+                  option(row, "Auto connect: " + (auto ? "On" : "Off"), () -> {
+                      prefs.edit().putBoolean("auto", !auto).apply();
+                      recreate();
+                  });
+                  option(row, "Kill switch", () -> new AlertDialog.Builder(this)
+                      .setMessage("In the next screen you can turn on Block connections without VPN for Hiwa VPN. It blocks the internet whenever the VPN is off.")
+                      .setPositiveButton("Open settings", (d, i) -> startActivity(new Intent("android.settings.VPN_SETTINGS")))
+                      .setNegativeButton("Cancel", null).show());
+                  option(row, "Skip apps", () -> excludeApps());
+              }
+
+              // Quick Settings tile and auto connect: wait until the service and servers are ready.
+              final Runnable autoStart = new Runnable() {
+                  public void run() {
+                      if (servers.isEmpty()) {
+                          if (++waits < 40) handler.postDelayed(this, 1000);
+                          return;
+                      }
+                      boolean wantAuto = !autoDone && prefs.getBoolean("auto", false) && !active;
+                      autoDone = true;
+                      if (toggleAsked || wantAuto) { toggleAsked = false; toggle(); }
+                  }
+              };
+
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  if (intent.getBooleanExtra("toggle", false)) {
+                      toggleAsked = true;
+                      handler.postDelayed(autoStart, 500);
+                  }
+              }
+
+              void checkUpdate() {
+                  new Thread(() -> {
+                      try {
+                          int latest = Integer.parseInt(new org.json.JSONObject(download(
+                              "https://api.github.com/repos/programmer6990/MyVPN/releases/latest")).getString("tag_name").substring(1));
+                          int mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                          if (latest > mine) runOnUiThread(() -> {
+                              if (!isFinishing()) new AlertDialog.Builder(this).setMessage("A new version is available")
+                                  .setPositiveButton("Download", (d, i) -> startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                                      "https://github.com/programmer6990/MyVPN/releases/latest/download/HiwaVPN.apk"))))
+                                  .setNegativeButton("Later", null).show();
+                          });
+                      } catch (Exception ignored) { }
+                  }).start();
+              }
+
               void paint(int state, String message) {
                   active = state > 0;
                   this.state = state;
@@ -449,7 +618,8 @@ jobs:
                       prefs.edit().putLong("since", since).apply();
                   }
                   ring.invalidate();
-                 
+                  if (speed != null && state != 2) speed.setText("");
+       
                   backdrop.invalidate();
                   int[][] c = {{0xFF2A2A36, 0xFF15151D}, {0xFFFFB020, 0xFFFF5E3A}, {0xFF00E0A4, 0xFF008FCB}};
                   GradientDrawable g = shape(100, c[state][0], c[state][1]);
@@ -495,6 +665,14 @@ jobs:
                       screen.dismiss();
                       start(null);
                   });
+                  for (String name : servers.keySet())
+                      for (String[] p : servers.get(name))
+                          if (favorites().contains(p[1]))
+                              entry(list, "\u2605", name, p[1] + "  \u2022  favorite", bars(p), 0).setOnClickListener(v -> {
+                                  choose(name);
+                                  screen.dismiss();
+                                  start(p[1]);
+                              });
                   List<View> groups = new ArrayList<>();
                   for (String name : servers.keySet()) {
                       LinearLayout group = column(list, new LinearLayout.LayoutParams(-1, -2));
@@ -536,12 +714,21 @@ jobs:
                           for (Map.Entry<String, String[]> e : best.entrySet()) {
                               String[] p = e.getValue();
                               String ping = p[3].matches("\\d+") ? p[3] + " ms" : "ping unknown";
-                              entry(cities, "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28).setOnClickListener(v -> {
+                              View item = entry(cities, favorites().contains(p[1]) ? "\u2605" : "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28);
+                  item.setOnClickListener(v -> {
                                   choose(name);
                                   location.setText("Selected Location\n" + label(name) + " \u2022 " + e.getKey());
                                   screen.dismiss();
                                   start(p[1]);
                               });
+                  item.setOnLongClickListener(v -> {
+                      Set<String> fav = favorites();
+                      boolean added = fav.add(p[1]);
+                      if (!added) fav.remove(p[1]);
+                      prefs.edit().putStringSet("fav", fav).apply();
+                      Toast.makeText(this, added ? "Added to favorites" : "Removed from favorites", Toast.LENGTH_SHORT).show();
+                      return true;
+                  });
                           }
                       });
                   }).start();
@@ -617,14 +804,8 @@ jobs:
                   }).start(), 2000);
               }
 
-              void register() {
-                  try { api.registerStatusCallback(callback); }
-                  catch (Exception e) { show("Error: " + e.getMessage()); }
-              }
-
               protected void onActivityResult(int code, int result, Intent data) {
                   if (result != RESULT_OK) show("Permission denied");
-                  else if (code == 1) register();
                   else connect();
               }
 
@@ -642,7 +823,7 @@ jobs:
                   queue = null;
                   wanted = false;
                   handler.removeCallbacks(failover);
-                  try { if (api != null) api.disconnect(); paint(0, "Not connected"); }
+                  try { stopEngine(); paint(0, "Not connected"); }
                   catch (Exception e) { show("Error: " + e.getMessage()); }
               }
 
@@ -840,10 +1021,9 @@ jobs:
               }
 
               void connect() {
-                  if (api == null) { show("OpenVPN for Android is not ready"); return; }
-                  if (queue == null) { prepare(); return; }
+                          if (queue == null) { prepare(); return; }
                   try {
-                      Intent i = api.prepareVPNService();
+                      Intent i = VpnService.prepare(this);
                       if (i != null) { startActivityForResult(i, 2); return; }
                       String[] p = queue.get(attempt++ % queue.size());
                       current = p[1];
@@ -858,7 +1038,7 @@ jobs:
                       paint(1, "Connecting...\n" + connectedTo);
                       if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
                       target = Math.max(target, 35);
-                      api.startVPN(config);
+                      startEngine(config);
                       handler.removeCallbacks(failover);
                       handler.postDelayed(failover, 15000);
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
@@ -867,17 +1047,39 @@ jobs:
               protected void onDestroy() {
                   handler.removeCallbacks(failover);
                   handler.removeCallbacks(reload);
-                  try { if (api != null) api.unregisterStatusCallback(callback); unbindService(connection); }
-                  catch (Exception ignored) { }
+                          handler.removeCallbacks(autoStart);
+                  VpnStatus.removeStateListener(listener);
+                  VpnStatus.removeByteCountListener(bytes);
+                  unbindService(connection);
                   super.onDestroy();
               }
           }
           EOF
-      - run: gradle :app:assembleDebug
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
+          cat > patch.py <<'EOF'
+          import re,os
+          p='ics/main/build.gradle.kts'
+          s=open(p).read()
+          n=os.environ['GITHUB_RUN_NUMBER']
+          s=s.replace('minSdk = 23','minSdk = 24\n        applicationId = "my.vpn"\n        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }',1)
+          s=re.sub(r'versionCode = \d+','versionCode = '+n,s,count=1)
+          s+='''
+          if (file("key.jks").exists()) android.signingConfigs.getByName("debug") {
+              storeFile = file("key.jks")
+              storePassword = "hiwavpn"
+              keyAlias = "hiwa"
+              keyPassword = "hiwavpn"
+          }
+          '''
+          open(p,'w').write(s)
+          EOF
+          python3 patch.py
+      - name: Build with the OpenVPN engine
+        working-directory: ics
+        run: ./gradlew :main:assembleSkeletonOvpn2Debug --no-daemon
+      - run: cp "$(find ics/main/build/outputs/apk -name '*.apk' | head -1)" HiwaVPN.apk
       - uses: actions/upload-artifact@v4
-        with: {name: HiwaVPN, path: app/build/outputs/apk/debug/app-debug.apk}
-      - run: |
-          cp app/build/outputs/apk/debug/app-debug.apk HiwaVPN.apk
-          gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "APK"
+        with: {name: HiwaVPN, path: HiwaVPN.apk}
+      - run: gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "Engine from github.com/schwabe/ics-openvpn (GPL v2) commit 406ca60. App source is in this repository."
         env:
           GH_TOKEN: ${{ github.token }}
