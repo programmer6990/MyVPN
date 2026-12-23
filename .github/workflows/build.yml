@@ -238,24 +238,42 @@ jobs:
 
               // Apps picked here use the normal connection, outside the VPN.
               void excludeApps() {
+                  android.content.pm.PackageManager pm = getPackageManager();
                   Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-                  Map<String, String> apps = new TreeMap<>();
-                  for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(launcher, 0))
+                  Map<String, android.content.pm.ResolveInfo> apps = new TreeMap<>();
+                  for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(launcher, 0))
                       if (!r.activityInfo.packageName.equals(getPackageName()))
-                          apps.put(r.loadLabel(getPackageManager()) + "\n" + r.activityInfo.packageName, r.activityInfo.packageName);
-                  String[] names = apps.keySet().toArray(new String[0]);
+                          apps.put(r.loadLabel(pm).toString().toLowerCase(Locale.ROOT) + r.activityInfo.packageName, r);
+                  List<android.content.pm.ResolveInfo> found = new ArrayList<>(apps.values());
+                  List<String> names = new ArrayList<>();
+                  for (android.content.pm.ResolveInfo r : found) names.add(r.loadLabel(pm).toString());
                   Set<String> picked = new HashSet<>(prefs.getStringSet("excluded", new HashSet<>()));
-                  boolean[] checked = new boolean[names.length];
-                  for (int i = 0; i < names.length; i++) checked[i] = picked.contains(apps.get(names[i]));
-                  new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                      .setTitle("Apps that skip the VPN")
-                      .setMultiChoiceItems(names, checked, (d, i, on) -> {
-                          if (on) picked.add(apps.get(names[i])); else picked.remove(apps.get(names[i]));
-                      })
-                      .setPositiveButton("Save", (d, i) -> {
+                  ListView list = new ListView(this);
+                  list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+                  Map<Integer, android.graphics.drawable.Drawable> icons = new HashMap<>();
+                  list.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_multiple_choice, names) {
+                      public View getView(int i, View old, ViewGroup parent) {
+                          TextView row = (TextView) super.getView(i, old, parent);
+                          android.graphics.drawable.Drawable icon = icons.computeIfAbsent(i, n -> found.get(n).loadIcon(pm));
+                          icon.setBounds(0, 0, dp(38), dp(38));
+                          row.setCompoundDrawables(icon, null, null, null);
+                          row.setCompoundDrawablePadding(dp(14));
+                          row.setTextColor(Color.WHITE);
+                          return row;
+                      }
+                  });
+                  for (int i = 0; i < found.size(); i++)
+                      list.setItemChecked(i, picked.contains(found.get(i).activityInfo.packageName));
+                  list.setOnItemClickListener((parent, view, i, id) -> {
+                      String app = found.get(i).activityInfo.packageName;
+                      if (list.isItemChecked(i)) picked.add(app); else picked.remove(app);
+                  });
+                  dialog("Skip apps").setView(list)
+                      .setPositiveButton("OK", (d, i) -> {
                           prefs.edit().putStringSet("excluded", picked).apply();
                           if (active) Toast.makeText(this, "Reconnect to apply", Toast.LENGTH_LONG).show();
-                      }).show();
+                      })
+                      .setNegativeButton(tr("Cancel"), null).show();
               }
 
               int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -345,8 +363,7 @@ jobs:
                   header.setGravity(Gravity.CENTER_VERTICAL);
                   header.setPadding(dp(16), dp(14), dp(14), 0);
                   root.addView(header);
-                  label(header, "\u2630", 24, 0).setOnClickListener(v -> settings());
-                  ImageView logo = new ImageView(this);
+                          ImageView logo = new ImageView(this);
                   logo.setImageResource(R.drawable.hiwa_icon);
                   LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
                   lp.leftMargin = dp(14);
@@ -376,8 +393,8 @@ jobs:
                       v.animate().scaleX(size).scaleY(size).setDuration(90).start();
                       return false;
                   });
-                  hero.addView(ring, new FrameLayout.LayoutParams(dp(232), dp(232), Gravity.CENTER));
-                  root.addView(hero, box(-1, dp(270), 0, 0));
+                  hero.addView(ring, new FrameLayout.LayoutParams(dp(194), dp(194), Gravity.CENTER));
+                  root.addView(hero, box(-1, dp(232), 0, 0));
 
                   LinearLayout pill = new LinearLayout(this);
                   pill.setGravity(Gravity.CENTER);
@@ -444,6 +461,10 @@ jobs:
                   getIntent().removeExtra("toggle");
                   handler.postDelayed(autoStart, 2000);
                   if (!updateShown) { updateShown = true; checkUpdate(); }
+                  screen.setOnApplyWindowInsetsListener((v, in) -> {
+                      v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
+                      return in;
+                  });
                   setContentView(screen);
                   paint(0, "Not connected");
                   cards();
@@ -479,6 +500,40 @@ jobs:
 
               AlertDialog.Builder dialog(String title) {
                   return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(tr(title));
+              }
+
+              AlertDialog errorBox;
+
+              // One window for connection errors: OK tries again.
+              void showError(String message) {
+                  wanted = false;
+                  handler.removeCallbacks(failover);
+                  if (isFinishing() || (errorBox != null && errorBox.isShowing())) return;
+                  String text = tr(message);
+                  if (message.contains("process is bad"))
+                      text = tr("Android blocked the VPN process. Open app settings, tap Force stop, allow Autostart, then open the app again.") + processExit();
+                  AlertDialog.Builder box = dialog("Connection failed").setMessage(text)
+                      .setPositiveButton("OK", (d, i) -> {
+                          queue = null;
+                          tries = 0;
+                          attempt = 0;
+                          handler.postDelayed(() -> connect(), 500);
+                      })
+                      .setNegativeButton(tr("Cancel"), null);
+                  if (message.contains("process is bad"))
+                      box.setNeutralButton(tr("App settings"), (d, i) -> startActivity(new Intent(
+                          "android.settings.APPLICATION_DETAILS_SETTINGS", android.net.Uri.parse("package:" + getPackageName()))));
+                  errorBox = box.show();
+              }
+
+              // Why Android says the VPN process last stopped (Android 11 and later).
+              String processExit() {
+                  if (android.os.Build.VERSION.SDK_INT < 30) return "";
+                  android.app.ActivityManager manager = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                  for (android.app.ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(null, 0, 10))
+                      if (info.getProcessName().endsWith(":openvpn"))
+                          return "\n\nReason " + info.getReason() + ": " + info.getDescription();
+                  return "";
               }
 
               void killSwitch() {
@@ -543,6 +598,10 @@ jobs:
 
               // The round 3D button: glow, gradient ring, glossy sphere and its content.
               void drawRing(Canvas c, int width) {
+                  c.save();
+                  float fit = width / (float) dp(232);
+                  c.scale(fit, fit);
+                  width = dp(232);
                   float m = width / 2f, r = m * 0.74f;
                   int main = state == 2 ? 0xFF16E6A8 : state == 1 ? 0xFFFFB347 : 0xFF18D8F0;
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -588,6 +647,7 @@ jobs:
                   }
                   p.setTextSize(dp(19));
                   c.drawText(action, m, m + dp(44), p);
+                  c.restore();
               }
 
               // Glowing world map with links, waves, and the connected country in its flag colours.
@@ -654,7 +714,9 @@ jobs:
                       state == 2 ? 0xFF1FE06A : state == 1 ? 0xFFFFB347 : 0xFF8593B8));
                   ring.invalidate();
                   backdrop.invalidate();
-                  status.setText(message);
+                  boolean failed = message.startsWith("Error: ") || message.startsWith("No server responded");
+                  status.setText(failed ? "Connection failed" : message);
+                  if (failed) showError(message);
                   cards();
               }
 
@@ -715,6 +777,10 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Connection failed", "اتصال ناموفق بود", "پەیوەستبوون سەرکەوتوو نەبوو"},
+                  {"Cancel", "لغو", "پاشگەزبوونەوە"},
+                  {"App settings", "تنظیمات برنامه", "ڕێکخستنی ئەپ"},
+                  {"Android blocked the VPN process. Open app settings, tap Force stop, allow Autostart, then open the app again.", "اندروید پردازش VPN را مسدود کرده است. در تنظیمات برنامه، توقف اجباری را بزنید، اجرای خودکار را فعال کنید و دوباره برنامه را باز کنید.", "ئەندرۆید پڕۆسەی VPN ـی ڕاگرتووە. لە ڕێکخستنی ئەپ Force stop دابگرە، Autostart چالاک بکە و دووبارە ئەپەکە بکەرەوە."},
                   {"Ready", "آماده", "ئامادەیە"},
                   {"Connect", "اتصال", "پەیوەستبوون"},
                   {"Stop", "توقف", "وەستان"},
