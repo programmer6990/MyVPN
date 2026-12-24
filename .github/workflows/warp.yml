@@ -19,6 +19,7 @@ jobs:
           KEY: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           set -e
+          trap 'echo "::error title=Setup error::failed command: $BASH_COMMAND"' ERR
           J=app/src/main/java/my/warp
           L=app/src/main/jniLibs
           mkdir -p $J app/src/main/java/hev/htproxy $L/arm64-v8a $L/armeabi-v7a
@@ -46,7 +47,7 @@ jobs:
               namespace 'my.warp'
               compileSdk 34
               defaultConfig {
-                  applicationId 'my.warp'; minSdk 26; targetSdk 34; versionCode System.getenv('GITHUB_RUN_NUMBER') as int; versionName '1.0'
+                  applicationId 'my.warp'; minSdk 26; targetSdk 34; versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1'); versionName '1.0'
                   ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
               }
               packaging { jniLibs { useLegacyPackaging true } }
@@ -326,7 +327,20 @@ jobs:
           }
           EOF
           if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > app/key.jks; fi
-      - run: gradle :app:assembleDebug
+      - name: Build APK
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --stacktrace 2>&1 | tee build.log
+      - name: Show the error
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            msg=$(grep -E -A6 'What went wrong|^e: |error:' build.log | head -40)
+          else
+            msg="The Create project step failed before Gradle started."
+          fi
+          msg="${msg//'%'/%25}"
+          echo "::error title=Build error::${msg//$'\n'/%0A}"
       - name: Publish
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk HiwaWARP.apk
