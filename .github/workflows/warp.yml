@@ -1,0 +1,336 @@
+name: Build WARP
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/warp.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  warp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Create project
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          J=app/src/main/java/my/warp
+          L=app/src/main/jniLibs
+          mkdir -p $J app/src/main/java/hev/htproxy $L/arm64-v8a $L/armeabi-v7a
+          # Official Aether engine (AGPL-3.0), checked against its published SHA-256
+          U=https://github.com/CluvexStudio/Aether/releases/download/v2.5.0
+          for pair in arm64:arm64-v8a:24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f armv7:armeabi-v7a:15b30531c8357da2181f693cd4d5cc99f17db03b1b8c0f1f3493b41e73ea4581; do
+            IFS=: read name abi sum <<< "$pair"
+            curl -fsSL --retry 3 $U/aether-android-$name.tar.gz -o $name.tar.gz
+            echo "$sum  $name.tar.gz" | sha256sum -c
+            tar xzf $name.tar.gz aether && mv aether $L/$abi/libaether.so
+          done
+          # Tunnel to SOCKS library (MIT), built from source
+          git clone -q --depth 1 --branch 2.9.3 --recursive https://github.com/heiher/hev-socks5-tunnel hev
+          "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/ndk-build" -C hev -j4 NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk APP_ABI="arm64-v8a armeabi-v7a"
+          cp hev/libs/arm64-v8a/libhev-socks5-tunnel.so $L/arm64-v8a/
+          cp hev/libs/armeabi-v7a/libhev-socks5-tunnel.so $L/armeabi-v7a/
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'my.warp'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'my.warp'; minSdk 26; targetSdk 34; versionCode System.getenv('GITHUB_RUN_NUMBER') as int; versionName '1.0'
+                  ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+              }
+              packaging { jniLibs { useLegacyPackaging true } }
+              if (file('key.jks').exists()) {
+                  signingConfigs { debug { storeFile file('key.jks'); storePassword 'hiwavpn'; keyAlias 'hiwa'; keyPassword 'hiwavpn' } }
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <application android:label="Hiwa WARP" android:extractNativeLibs="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".WarpService" android:exported="false" android:foregroundServiceType="specialUse"
+                          android:permission="android.permission.BIND_VPN_SERVICE">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="vpn"/>
+                      <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/hev/htproxy/TProxyService.java <<'EOF'
+          package hev.htproxy;
+
+          public class TProxyService {
+              public static native void TProxyStartService(String config, int fd);
+              public static native void TProxyStopService();
+              public static native long[] TProxyGetStats();
+              static { System.loadLibrary("hev-socks5-tunnel"); }
+          }
+          EOF
+          cat > $J/WarpService.java <<'EOF'
+          package my.warp;
+
+          import android.app.*;
+          import android.content.Intent;
+          import android.net.VpnService;
+          import android.os.ParcelFileDescriptor;
+          import hev.htproxy.TProxyService;
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+
+          public class WarpService extends VpnService {
+              static volatile int state;            // 0 off, 1 connecting, 2 connected
+              static volatile String message = "";
+              private Process engine;
+              private ParcelFileDescriptor tun;
+              private Thread worker;
+
+              public int onStartCommand(Intent intent, int flags, int id) {
+                  if (intent != null && "stop".equals(intent.getAction())) { stop(""); return START_NOT_STICKY; }
+                  if (state != 0) return START_STICKY;
+                  NotificationChannel channel = new NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW);
+                  getSystemService(NotificationManager.class).createNotificationChannel(channel);
+                  startForeground(1, new Notification.Builder(this, "vpn").setContentTitle("Hiwa WARP")
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                      .build());
+                  state = 1;
+                  message = "Starting...";
+                  worker = new Thread(this::run);
+                  worker.start();
+                  return START_STICKY;
+              }
+
+              private void run() {
+                  Thread me = Thread.currentThread();
+                  int mode = getSharedPreferences("warp", MODE_PRIVATE).getInt("mode", 0);
+                  try {
+                      List<String> command = new ArrayList<>(Arrays.asList(getApplicationInfo().nativeLibraryDir + "/libaether.so",
+                          mode == 2 ? "--gool" : "--masque", "--turbo", "-4", "--bind", "127.0.0.1:1819"));
+                      if (mode == 1) command.add("--h2");
+                      ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
+                      builder.environment().put("HOME", getFilesDir().getPath());
+                      builder.environment().put("AETHER_CONFIG_DIR", getFilesDir().getPath());
+                      Process process = builder.start();
+                      engine = process;
+                      new Thread(() -> {
+                          try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                              for (String line; (line = r.readLine()) != null; )
+                                  if (worker == me && state == 1) message = line.replaceAll("^\\[[^\\]]*\\]\\s*", "");
+                          } catch (IOException ignored) { }
+                          if (worker == me && state != 0) stop("The engine stopped. " + message);
+                      }).start();
+                      long end = System.currentTimeMillis() + 120000;
+                      while (!open()) {
+                          if (worker != me || state == 0) return;
+                          if (System.currentTimeMillis() > end) throw new IOException("Timed out. Try another mode.");
+                          Thread.sleep(700);
+                      }
+                      Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
+                          .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
+                          .addAddress("fc00::1", 128).addRoute("::", 0);
+                      vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
+                      if (worker != me || state == 0) return;
+                      tun = vpn.establish();
+                      if (tun == null) throw new IOException("VPN permission is missing");
+                      File config = new File(getFilesDir(), "tunnel.yml");
+                      try (Writer w = new FileWriter(config)) {
+                          w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: 1819\n  address: 127.0.0.1\n  udp: 'udp'\n");
+                      }
+                      TProxyService.TProxyStartService(config.getPath(), tun.getFd());
+                      state = 2;
+                      message = "";
+                  } catch (Exception e) {
+                      if (worker == me && state != 0) stop("Error: " + e.getMessage());
+                  }
+              }
+
+              private boolean open() {
+                  try (Socket s = new Socket()) {
+                      s.connect(new InetSocketAddress("127.0.0.1", 1819), 500);
+                      return true;
+                  } catch (IOException e) { return false; }
+              }
+
+              private synchronized void stop(String why) {
+                  boolean tunnel = state == 2;
+                  state = 0;
+                  message = why;
+                  worker = null;
+                  if (tunnel) TProxyService.TProxyStopService();
+                  if (engine != null) engine.destroy();
+                  engine = null;
+                  try { if (tun != null) tun.close(); } catch (IOException ignored) { }
+                  tun = null;
+                  stopForeground(true);
+                  stopSelf();
+              }
+
+              public void onRevoke() { stop("Another VPN took over"); }
+              public void onDestroy() { if (state != 0) stop(""); super.onDestroy(); }
+          }
+          EOF
+          cat > $J/MainActivity.java <<'EOF'
+          package my.warp;
+
+          import android.app.*;
+          import android.content.*;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.VpnService;
+          import android.os.*;
+          import android.view.*;
+          import android.widget.*;
+          import java.io.*;
+          import java.net.*;
+
+          public class MainActivity extends Activity {
+              final Handler handler = new Handler(Looper.getMainLooper());
+              final String[] modes = {"MASQUE (HTTP/3)", "MASQUE (HTTP/2)", "Gool"};
+              TextView button, status, detail, mode;
+              SharedPreferences prefs;
+              int shown = -1;
+              String exit = "";
+
+              int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              GradientDrawable shape(int radius, int top, int bottom) {
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
+                  g.setCornerRadius(dp(radius));
+                  return g;
+              }
+
+              TextView text(LinearLayout parent, int size, int color, int width, int height, int top) {
+                  TextView t = new TextView(this);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+                  lp.topMargin = dp(top);
+                  parent.addView(t, lp);
+                  return t;
+              }
+
+              protected void onCreate(Bundle s) {
+                  super.onCreate(s);
+                  prefs = getSharedPreferences("warp", MODE_PRIVATE);
+                  getWindow().setStatusBarColor(0xFF090C12);
+                  getWindow().setNavigationBarColor(0xFF090C12);
+                  LinearLayout page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setGravity(Gravity.CENTER_HORIZONTAL);
+                  page.setBackgroundColor(0xFF090C12);
+                  page.setPadding(dp(20), dp(28), dp(20), dp(20));
+                  text(page, 20, Color.WHITE, -2, -2, 0).setText("Hiwa WARP");
+                  button = text(page, 22, Color.WHITE, dp(170), dp(170), 56);
+                  button.setOnClickListener(v -> toggle());
+                  status = text(page, 22, Color.WHITE, -1, -2, 28);
+                  detail = text(page, 13, 0xFF8A94A8, -1, -2, 8);
+                  page.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+                  mode = text(page, 15, Color.WHITE, -1, dp(60), 0);
+                  mode.setBackground(shape(20, 0xFF232B3D, 0xFF1A2130));
+                  mode.setText("Mode: " + modes[prefs.getInt("mode", 0)]);
+                  mode.setOnClickListener(v -> {
+                      if (WarpService.state != 0) { Toast.makeText(this, "Disconnect first", Toast.LENGTH_SHORT).show(); return; }
+                      new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Mode")
+                          .setItems(modes, (d, i) -> {
+                              prefs.edit().putInt("mode", i).apply();
+                              mode.setText("Mode: " + modes[i]);
+                          }).show();
+                  });
+                  setContentView(page);
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+              }
+
+              void toggle() {
+                  if (WarpService.state != 0) { startService(new Intent(this, WarpService.class).setAction("stop")); return; }
+                  if (!prefs.getBoolean("terms", false)) {
+                      new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                          .setTitle("Cloudflare WARP")
+                          .setMessage("This unofficial app registers a WARP account for you. By continuing you accept Cloudflare's terms and privacy policy.")
+                          .setPositiveButton("I accept", (d, i) -> { prefs.edit().putBoolean("terms", true).apply(); toggle(); })
+                          .setNeutralButton("Read terms", (d, i) -> startActivity(new Intent(Intent.ACTION_VIEW,
+                              android.net.Uri.parse("https://www.cloudflare.com/application/terms/"))))
+                          .setNegativeButton("Cancel", null).show();
+                      return;
+                  }
+                  Intent permission = VpnService.prepare(this);
+                  if (permission != null) startActivityForResult(permission, 1);
+                  else startForegroundService(new Intent(this, WarpService.class));
+              }
+
+              protected void onActivityResult(int code, int result, Intent data) {
+                  if (code == 1 && result == RESULT_OK) toggle();
+              }
+
+              final Runnable refresh = new Runnable() {
+                  public void run() {
+                      int state = WarpService.state;
+                      if (state != shown) {
+                          shown = state;
+                          button.setText(state == 0 ? "Connect" : "Stop");
+                          GradientDrawable face = state == 2 ? shape(85, 0xFF4CF0B4, 0xFF14B87E)
+                              : state == 1 ? shape(85, 0xFFFFB84D, 0xFFE08A1E) : shape(85, 0xFF252D3D, 0xFF121722);
+                          face.setStroke(dp(6), 0x22FFFFFF);
+                          button.setBackground(face);
+                          button.setTextColor(state == 2 ? 0xFF04291B : Color.WHITE);
+                          status.setText(state == 0 ? "Not connected" : state == 1 ? "Connecting..." : "Connected");
+                          exit = "";
+                          if (state == 2) lookUp();
+                      }
+                      long[] stats = state == 2 ? hev.htproxy.TProxyService.TProxyGetStats() : null;
+                      detail.setText(state == 2 ? exit + String.format(java.util.Locale.US, "\n\u2193 %.1f MB    \u2191 %.1f MB",
+                          stats[3] / 1048576.0, stats[1] / 1048576.0) : WarpService.message);
+                      handler.postDelayed(this, 700);
+                  }
+              };
+
+              // This app is outside the tunnel, so it asks through the engine's local proxy.
+              void lookUp() {
+                  new Thread(() -> {
+                      try {
+                          HttpURLConnection c = (HttpURLConnection) new URL("https://ipwho.is/")
+                              .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)));
+                          c.setConnectTimeout(10000);
+                          c.setReadTimeout(10000);
+                          try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                              org.json.JSONObject o = new org.json.JSONObject(r.readLine());
+                              exit = o.getString("city") + ", " + o.getString("country") + "\nIP " + o.getString("ip");
+                          }
+                      } catch (Exception ignored) { }
+                  }).start();
+              }
+
+              protected void onResume() { super.onResume(); shown = -1; handler.post(refresh); }
+              protected void onPause() { super.onPause(); handler.removeCallbacks(refresh); }
+          }
+          EOF
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > app/key.jks; fi
+      - run: gradle :app:assembleDebug
+      - name: Publish
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk HiwaWARP.apk
+          gh release create warp --repo $GITHUB_REPOSITORY --title "Hiwa WARP (test)" --notes "Uses Aether v2.5.0 (AGPL-3.0, github.com/CluvexStudio/Aether) and hev-socks5-tunnel (MIT). App source is in this repository." --latest=false || true
+          gh release upload warp HiwaWARP.apk --repo $GITHUB_REPOSITORY --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
