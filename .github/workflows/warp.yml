@@ -234,13 +234,16 @@ jobs:
 
               private boolean works() {
                   try {
-                      HttpURLConnection c = (HttpURLConnection) new URL("http://cp.cloudflare.com/generate_204")
+                      HttpURLConnection c = (HttpURLConnection) new URL("https://cp.cloudflare.com/generate_204")
                           .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)));
-                      c.setConnectTimeout(4000);
-                      c.setReadTimeout(4000);
+                      c.setConnectTimeout(10000);
+                      c.setReadTimeout(10000);
                       c.setUseCaches(false);
                       return c.getResponseCode() == 204;
-                  } catch (IOException e) { return false; }
+                  } catch (IOException e) {
+                  if (log.indexOf("socks5 server listening") >= 0) log.append("app check failed: " + e + "\n");
+                  return false;
+              }
               }
 
               static String lastLines() {
