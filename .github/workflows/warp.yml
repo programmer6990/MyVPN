@@ -109,6 +109,7 @@ jobs:
           public class WarpService extends VpnService {
               static volatile int state;            // 0 off, 1 connecting, 2 connected
               static volatile String message = "";
+              static final StringBuffer log = new StringBuffer();
               private Process engine;
               private ParcelFileDescriptor tun;
               private Thread worker;
@@ -124,6 +125,7 @@ jobs:
                       .build());
                   state = 1;
                   message = "Starting...";
+                  log.setLength(0);
                   worker = new Thread(this::run);
                   worker.start();
                   return START_STICKY;
@@ -144,15 +146,19 @@ jobs:
                       new Thread(() -> {
                           try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                               for (String line; (line = r.readLine()) != null; )
-                                  if (worker == me && state == 1) message = line.replaceAll("^\\[[^\\]]*\\]\\s*", "");
+                                  {
+                                      log.append(line.replaceAll("\u001B\\[[0-9;]*m", "")).append('\n');
+                                      if (log.length() > 12000) log.delete(0, log.length() - 8000);
+                                      if (worker == me && state == 1) message = lastLines();
+                                  }
                           } catch (IOException ignored) { }
                           if (worker == me && state != 0) stop("The engine stopped. " + message);
                       }).start();
-                      long end = System.currentTimeMillis() + 120000;
-                      while (!open()) {
+                      long end = System.currentTimeMillis() + 180000;
+                      while (!works()) {   // a real request must pass through the tunnel
                           if (worker != me || state == 0) return;
-                          if (System.currentTimeMillis() > end) throw new IOException("Timed out. Try another mode.");
-                          Thread.sleep(700);
+                          if (System.currentTimeMillis() > end) throw new IOException("Timed out. Try another mode.\n" + lastLines());
+                          Thread.sleep(1000);
                       }
                       Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
                           .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
@@ -173,11 +179,23 @@ jobs:
                   }
               }
 
-              private boolean open() {
-                  try (Socket s = new Socket()) {
-                      s.connect(new InetSocketAddress("127.0.0.1", 1819), 500);
-                      return true;
+              private boolean works() {
+                  try {
+                      HttpURLConnection c = (HttpURLConnection) new URL("http://cp.cloudflare.com/generate_204")
+                          .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)));
+                      c.setConnectTimeout(4000);
+                      c.setReadTimeout(4000);
+                      c.setUseCaches(false);
+                      return c.getResponseCode() == 204;
                   } catch (IOException e) { return false; }
+              }
+
+              static String lastLines() {
+                  String[] lines = log.toString().split("\n");
+                  StringBuilder out = new StringBuilder();
+                  for (int i = Math.max(0, lines.length - 4); i < lines.length; i++)
+                      out.append(lines[i].replaceAll("^\\[[^\\]]*\\]\\s*", "")).append('\n');
+                  return out.toString().trim();
               }
 
               private synchronized void stop(String why) {
@@ -255,6 +273,13 @@ jobs:
                   status = text(page, 22, Color.WHITE, -1, -2, 28);
                   detail = text(page, 13, 0xFF8A94A8, -1, -2, 8);
                   page.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+                  TextView copy = text(page, 13, 0xFF6C8CFF, -1, dp(44), 0);
+                  copy.setText("Copy engine log");
+                  copy.setOnClickListener(v -> {
+                      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                          .setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
+                      Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+                  });
                   mode = text(page, 15, Color.WHITE, -1, dp(60), 0);
                   mode.setBackground(shape(20, 0xFF232B3D, 0xFF1A2130));
                   mode.setText("Mode: " + modes[prefs.getInt("mode", 0)]);
