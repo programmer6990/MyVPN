@@ -148,7 +148,12 @@ jobs:
                           android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
                       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
                   </service>
-                  <activity android:name="de.blinkt.openvpn.activities.NotImplemented" android:exported="false"/>
+                  <service android:name="my.vpn.WarpService" android:exported="false" android:foregroundServiceType="specialUse"
+                  android:permission="android.permission.BIND_VPN_SERVICE">
+              <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="vpn"/>
+              <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+          </service>
+          <activity android:name="de.blinkt.openvpn.activities.NotImplemented" android:exported="false"/>
                   <activity-alias android:name="de.blinkt.openvpn.activities.LogWindow" android:exported="false"
                           android:targetActivity="de.blinkt.openvpn.activities.NotImplemented"/>
                   <activity-alias android:name="de.blinkt.openvpn.activities.Req" android:exported="false"
@@ -181,6 +186,197 @@ jobs:
                           PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                   else startActivityAndCollapse(i);
               }
+          }
+          EOF
+          mkdir -p $S/java/hev/htproxy
+          cat > $S/java/hev/htproxy/TProxyService.java <<'EOF'
+          package hev.htproxy;
+
+          public class TProxyService {
+              public static native void TProxyStartService(String config, int fd);
+              public static native void TProxyStopService();
+              public static native long[] TProxyGetStats();
+              static { System.loadLibrary("hev-socks5-tunnel"); }
+          }
+          EOF
+          cat > $S/java/my/vpn/WarpService.java <<'EOF'
+          package my.vpn;
+
+          import android.app.*;
+          import android.content.Intent;
+          import android.net.VpnService;
+          import android.os.ParcelFileDescriptor;
+          import hev.htproxy.TProxyService;
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+
+          public class WarpService extends VpnService {
+              static volatile int state;            // 0 off, 1 connecting, 2 connected
+              static volatile String message = "";
+              static final StringBuffer log = new StringBuffer();
+              private Process engine;
+              private ParcelFileDescriptor tun;
+              private Thread worker;
+
+              public int onStartCommand(Intent intent, int flags, int id) {
+                  if (intent != null && "stop".equals(intent.getAction())) { stop(""); return START_NOT_STICKY; }
+                  if (state != 0) return START_STICKY;
+                  NotificationChannel channel = new NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW);
+                  getSystemService(NotificationManager.class).createNotificationChannel(channel);
+                  startForeground(1, new Notification.Builder(this, "vpn").setContentTitle("Hiwa VPN - WARP")
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                      .build());
+                  state = 1;
+                  message = "Starting...";
+                  log.setLength(0);
+                  worker = new Thread(this::run);
+                  worker.start();
+                  return START_STICKY;
+              }
+
+              // name, seconds, engine options
+              static final String COMMON = " --validate-secs 10 --reconnect-secs 2 --keepalive 5 --dns 1.1.1.1,1.0.0.1 --quick-reconnect";
+              static final String[][] ATTEMPTS = {
+                  {"WARP-in-WARP", "200", "--gool-classic --wiw-scan --scan balanced --noize balanced" + COMMON},
+                  {"WireGuard", "150", "--wg --scan balanced --noize balanced" + COMMON},
+                  {"MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced"},
+                  {"MASQUE HTTP/3", "60", "--masque --scan turbo --noize off"},
+              };
+              private volatile boolean noGateway;
+
+              private void run() {
+                  Thread me = Thread.currentThread();
+                  android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
+                  int mode = prefs.getInt("protocol", 0), good = prefs.getInt("last_ok", -1);
+                  List<Integer> order = new ArrayList<>();
+                  if (mode >= 1 && mode <= ATTEMPTS.length) order.add(mode - 1);
+                  else {
+                      if (good >= 0 && good < ATTEMPTS.length) order.add(good);   // what worked last time goes first
+                      for (int i = 0; i < ATTEMPTS.length; i++) if (i != good) order.add(i);
+                  }
+                  try {
+                      for (int n = 0; n < order.size(); n++) {
+                          String[] attempt = ATTEMPTS[order.get(n)];
+                          if (worker != me || state == 0) return;
+                          String title = "Trying " + (n + 1) + " of " + order.size() + ": " + attempt[0];
+                          message = title;
+                          log.append("=== ").append(title).append(" ===\n");
+                          Process process = launch(attempt[2], title, me);
+                          long end = System.currentTimeMillis() + Integer.parseInt(attempt[1]) * 1000L;
+                          boolean ok = false;
+                          while (System.currentTimeMillis() < end && alive(process) && !(noGateway && n + 1 < order.size())) {
+                              if (worker != me || state == 0) return;
+                              if (works()) { ok = true; break; }
+                              Thread.sleep(1000);
+                          }
+                          if (ok) {
+                              if (connect(me)) {
+                                  prefs.edit().putInt("last_ok", order.get(n)).apply();
+                                  process.waitFor();
+                                  if (worker == me && state != 0) stop("The engine stopped. Connect again.");
+                              }
+                              return;
+                          }
+                          process.destroy();
+                          process.waitFor();
+                      }
+                      if (worker == me && state != 0) stop("No route found on this network. Copy the log and send it.");
+                  } catch (Exception e) {
+                      if (worker == me && state != 0) stop("Error: " + e.getMessage());
+                  }
+              }
+
+              private Process launch(String options, String title, Thread me) throws IOException {
+                  List<String> command = new ArrayList<>();
+                  command.add(getApplicationInfo().nativeLibraryDir + "/libaether.so");
+                  command.addAll(Arrays.asList(options.split(" ")));
+                  command.addAll(Arrays.asList("-4", "--bind", "127.0.0.1:1819"));
+                  ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
+                  builder.environment().put("HOME", getFilesDir().getPath());
+                  builder.environment().put("TMPDIR", getCacheDir().getPath());
+                  builder.environment().put("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts");
+                  noGateway = false;
+                  Process process = builder.start();
+                  engine = process;
+                  new Thread(() -> {
+                      try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                          for (String line; (line = r.readLine()) != null; ) {
+                              String clean = line.replaceAll("\u001B\\[[0-9;]*m", "");
+                              log.append(clean).append('\n');
+                              if (log.length() > 40000) log.delete(0, log.length() - 30000);
+                              if (engine != process) continue;
+                              if (clean.contains("no usable")) noGateway = true;
+                              if (state == 1 && worker == me) message = title + "\n\n" + clean.replaceAll("^\\[[^\\]]*\\]\\s*", "");
+                          }
+                      } catch (IOException ignored) { }
+                  }).start();
+                  return process;
+              }
+
+              private boolean alive(Process p) {
+                  try { p.exitValue(); return false; } catch (IllegalThreadStateException e) { return true; }
+              }
+
+              private synchronized boolean connect(Thread me) throws Exception {
+                  if (worker != me || state == 0) return false;
+                  Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
+                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
+                      .addAddress("fc00::1", 128).addRoute("::", 0);
+                  vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
+                  for (String app : getSharedPreferences("hiwa", MODE_PRIVATE).getStringSet("excluded", new HashSet<>()))
+                      try { vpn.addDisallowedApplication(app); } catch (Exception ignored) { }
+                  tun = vpn.establish();
+                  if (tun == null) throw new IOException("VPN permission is missing");
+                  File config = new File(getFilesDir(), "tunnel.yml");
+                  try (Writer w = new FileWriter(config)) {
+                      w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: 1819\n  address: 127.0.0.1\n  udp: 'udp'\n");
+                  }
+                  TProxyService.TProxyStartService(config.getPath(), tun.getFd());
+                  state = 2;
+                  message = "";
+                  return true;
+              }
+
+              private boolean works() {
+                  try {
+                      HttpURLConnection c = (HttpURLConnection) new URL("https://cp.cloudflare.com/generate_204")
+                          .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)));
+                      c.setConnectTimeout(10000);
+                      c.setReadTimeout(10000);
+                      c.setUseCaches(false);
+                      return c.getResponseCode() == 204;
+                  } catch (IOException e) {
+                  if (log.indexOf("socks5 server listening") >= 0) log.append("app check failed: " + e + "\n");
+                  return false;
+              }
+              }
+
+              static String lastLines() {
+                  String[] lines = log.toString().split("\n");
+                  StringBuilder out = new StringBuilder();
+                  for (int i = Math.max(0, lines.length - 4); i < lines.length; i++)
+                      out.append(lines[i].replaceAll("^\\[[^\\]]*\\]\\s*", "")).append('\n');
+                  return out.toString().trim();
+              }
+
+              private synchronized void stop(String why) {
+                  boolean tunnel = state == 2;
+                  state = 0;
+                  message = why;
+                  worker = null;
+                  if (tunnel) TProxyService.TProxyStopService();
+                  if (engine != null) engine.destroy();
+                  engine = null;
+                  try { if (tun != null) tun.close(); } catch (IOException ignored) { }
+                  tun = null;
+                  stopForeground(true);
+                  stopSelf();
+              }
+
+              public void onRevoke() { stop("Another VPN took over"); }
+              public void onDestroy() { if (state != 0) stop(""); super.onDestroy(); }
           }
           EOF
           cat > $S/java/my/vpn/MainActivity.java <<'EOF'
@@ -251,6 +447,7 @@ jobs:
               final VpnStatus.StateListener listener = new VpnStatus.StateListener() {
                   public void updateState(String state, String log, int res, ConnectionStatus level, Intent intent) {
                       runOnUiThread(() -> {
+                          if (warpMode()) return;
                           if (state.equals("WAIT") || state.equals("RESOLVE") || state.equals("TCP_CONNECT")) target = Math.max(target, 45);
                       if (state.equals("AUTH")) target = Math.max(target, 60);
                       if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
@@ -467,6 +664,7 @@ jobs:
                       text = tr("Android blocked the VPN process. Open app settings, tap Force stop, allow Autostart, then open the app again.") + processExit();
                   AlertDialog.Builder box = dialog("Connection failed").setMessage(text)
                       .setPositiveButton("OK", (d, i) -> {
+                          if (warpMode()) { toggleWarp(); return; }
                           queue = null;
                           tries = 0;
                           attempt = 0;
@@ -616,6 +814,7 @@ jobs:
                       v.animate().scaleX(size).scaleY(size).setDuration(130);
                       return false;
                   });
+                  engineTabs(page);
                   LinearLayout.LayoutParams at = box(dp(184), dp(184), 0, 0);
                   at.gravity = Gravity.CENTER_HORIZONTAL;
                   page.addView(ring, at);
@@ -666,7 +865,7 @@ jobs:
                   location = label(place, "", 15, 1);
                   TextView arrow = label(place, "\u203A", 28, 0);
                   arrow.setTextColor(0xFFC3CBDA);
-                  place.setOnClickListener(v -> pick());
+                  place.setOnClickListener(v -> { if (warpMode()) chooseProtocol(); else pick(); });
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
                       public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
@@ -698,6 +897,7 @@ jobs:
                   bindService(new Intent(this, OpenVPNService.class).setAction(OpenVPNService.START_SERVICE), connection, BIND_AUTO_CREATE);
                   if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
                   findHome();
+                  handler.post(warpWatch);
               }
 
               // Approximate own position, only for drawing the line on the map.
@@ -752,6 +952,10 @@ jobs:
                   exitPlace.setText(on ? two(exitCountry.isEmpty() ? server : exitCountry, exitCity)
                       : two(tr("Your location"), tr(state == 1 ? "Securing tunnel..." : "Not protected")));
                   exitAddress.setText(two("IP", on ? (exitIp.isEmpty() ? current : exitIp) : "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022"));
+                  if (warpMode()) {
+                      show(flag, "", R.drawable.ic_bolt);
+                      location.setText(two(warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)], tr("WARP protocol")));
+                  }
               }
 
               void meters(double down, double up, double used) {
@@ -920,6 +1124,108 @@ jobs:
                   }).start(), 2000);
               }
 
+              // ---- second engine: WARP ----
+              final String[] warpModes = {"Auto", "WARP-in-WARP", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3"};
+              TextView tabOpen, tabWarp;
+              int warpShown = -1;
+              long warpBytes, warpSince;
+
+              boolean warpMode() { return prefs.getBoolean("warp", false); }
+
+              void engineTabs(LinearLayout page) {
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setBackground(panel(20));
+                  bar.setPadding(dp(3), dp(3), dp(3), dp(3));
+                  LinearLayout.LayoutParams lp = box(dp(220), dp(38), 2, 0);
+                  lp.gravity = Gravity.CENTER_HORIZONTAL;
+                  page.addView(bar, lp);
+                  tabOpen = label(bar, "OpenVPN", 13, 1);
+                  tabWarp = label(bar, "WARP", 13, 1);
+                  for (TextView t : new TextView[]{tabOpen, tabWarp}) t.getLayoutParams().height = -1;
+                  tabOpen.setOnClickListener(v -> chooseEngine(false));
+                  tabWarp.setOnClickListener(v -> chooseEngine(true));
+                  paintTabs();
+              }
+
+              void paintTabs() {
+                  TextView on = warpMode() ? tabWarp : tabOpen, off = warpMode() ? tabOpen : tabWarp;
+                  on.setBackground(shape(17, 0xFF26E0A0, 0xFF26E0A0));
+                  on.setTextColor(0xFF04291B);
+                  off.setBackground(null);
+                  off.setTextColor(0xFF8A94A8);
+              }
+
+              void chooseEngine(boolean warp) {
+                  if (warp == warpMode()) return;
+                  if (active || WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }
+                  prefs.edit().putBoolean("warp", warp).apply();
+                  warpShown = -1;
+                  paintTabs();
+                  paint(0, "Not connected");
+              }
+
+              void chooseProtocol() {
+                  if (WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }
+                  dialog("WARP protocol").setItems(warpModes, (d, i) -> {
+                      getSharedPreferences("warp", MODE_PRIVATE).edit().putInt("protocol", i).remove("last_ok").apply();
+                      cards();
+                  }).setNeutralButton(tr("Copy log"), (d, i) -> {
+                      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                          .setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
+                  }).show();
+              }
+
+              void toggleWarp() {
+                  if (WarpService.state != 0) { startService(new Intent(this, WarpService.class).setAction("stop")); return; }
+                  if (!prefs.getBoolean("terms", false)) {
+                      dialog("Cloudflare WARP")
+                          .setMessage("This unofficial client registers a WARP account for you. By continuing you accept Cloudflare's terms and privacy policy.")
+                          .setPositiveButton("I accept", (d, i) -> { prefs.edit().putBoolean("terms", true).apply(); toggleWarp(); })
+                          .setNeutralButton("Read terms", (d, i) -> startActivity(new Intent(Intent.ACTION_VIEW,
+                              android.net.Uri.parse("https://www.cloudflare.com/application/terms/"))))
+                          .setNegativeButton(tr("Cancel"), null).show();
+                      return;
+                  }
+                  Intent permission = VpnService.prepare(this);
+                  if (permission != null) { startActivityForResult(permission, 2); return; }
+                  try { stopEngine(); } catch (Exception ignored) { }
+                  warpShown = -1;
+                  warpSince = SystemClock.elapsedRealtime();
+                  startForegroundService(new Intent(this, WarpService.class));
+              }
+
+              // Follows the WARP service, which runs apart from this screen.
+              final Runnable warpWatch = new Runnable() {
+                  public void run() {
+                      if (warpMode()) {
+                          int now = WarpService.state;
+                          if (now != warpShown) {
+                              boolean first = warpShown == -1;
+                              warpShown = now;
+                              String why = WarpService.message;
+                              if (now == 2) { wanted = true; server = "WARP"; current = ""; mapCode = ""; paint(2, "Connected"); where(); }
+                              else if (now == 1) paint(1, "Connecting...");
+                              else { wanted = false; paint(0, first || why.isEmpty() ? "Not connected" : "Error: " + why); }
+                              warpBytes = 0;
+                          }
+                          if (now == 1) {
+                              target = Math.min(92, (SystemClock.elapsedRealtime() - warpSince) / 700f);
+                              String[] lines = WarpService.message.split("\n");
+                              sub.setText(lines.length > 0 ? lines[0] : "");
+                          }
+                          if (now == 2) {
+                              long[] stats = hev.htproxy.TProxyService.TProxyGetStats();
+                              long down = stats[3], up = stats[1];
+                              long seen = warpBytes >>> 32, sent = warpBytes & 0xFFFFFFFFL;
+                              meters(warpBytes == 0 ? 0 : Math.max(0, (down & 0xFFFFFFFFL) - seen) / 1024.0,
+                                  warpBytes == 0 ? 0 : Math.max(0, (up & 0xFFFFFFFFL) - sent) / 1024.0, (down + up) / 1048576.0);
+                              warpBytes = (down << 32) | (up & 0xFFFFFFFFL);
+                          }
+                      }
+                      handler.postDelayed(this, 1000);
+                  }
+              };
+
               float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
 
@@ -981,6 +1287,9 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Disconnect first", "اول قطع کنید", "سەرەتا پەیوەندی بپچڕێنە"},
+                  {"WARP protocol", "پروتکل WARP", "پرۆتۆکۆڵی WARP"},
+                  {"Copy log", "کپی گزارش", "کۆپیکردنی لۆگ"},
                   {"Change location", "تغییر مکان", "گۆڕینی شوێن"},
                   {"Your location", "مکان شما", "شوێنی تۆ"},
                   {"Securing tunnel...", "در حال امن‌سازی...", "دروستکردنی تونێل..."},
@@ -1045,7 +1354,7 @@ jobs:
               // Quick Settings tile and auto connect: wait until the service and servers are ready.
               final Runnable autoStart = new Runnable() {
                   public void run() {
-                      if (servers.isEmpty()) {
+                      if (!warpMode() && servers.isEmpty()) {
                           if (++waits < 40) handler.postDelayed(this, 1000);
                           return;
                       }
@@ -1253,10 +1562,12 @@ jobs:
 
               protected void onActivityResult(int code, int result, Intent data) {
                   if (result != RESULT_OK) show("Permission denied");
+                  else if (code == 2 || warpMode()) toggleWarp();
                   else connect();
               }
 
               void toggle() {
+                  if (warpMode()) { toggleWarp(); return; }
                   if (active) { stop(); return; }
                   queue = null;
                   preferred = null;
@@ -1293,7 +1604,8 @@ jobs:
               }
 
               String download(String url) throws IOException {
-                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(WarpService.state == 2
+                      ? new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)) : Proxy.NO_PROXY);
                   c.setConnectTimeout(10000);
                   c.setReadTimeout(30000);
                   try (InputStream in = c.getInputStream()) {
@@ -1398,226 +1710,4 @@ jobs:
                       boolean saved = csv == null;
                       try {
                           if (csv != null) {
-                              try (OutputStream o = new FileOutputStream(cache)) { o.write(csv.getBytes("UTF-8")); }
-                          } else try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
-                      byte[] data = new byte[(int) cache.length()];
-                      in.readFully(data);
-                      csv = new String(data, "UTF-8");
-                  }
-                      } catch (Exception ignored) { }
-                      Map<String, List<String[]>> found = csv == null ? new TreeMap<>() : parse(csv);
-                      runOnUiThread(() -> {
-                          loading = false;
-                          if (!saved) updated = System.currentTimeMillis();
-                          else if (retries++ < 3) handler.postDelayed(reload, 15000);
-                          servers = found;
-                      handler.postDelayed(() -> scan(), 1500);
-                          SharedPreferences.Editor e = prefs.edit();
-                          for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
-                          e.apply();
-                          cards();
-                          if (!active) status.setText(found.isEmpty() ? "Could not load servers"
-                              : saved ? "Using saved servers" : "Not connected");
-                      });
-                  }).start();
-              }
-
-              final Map<String, Long> alive = new java.util.concurrent.ConcurrentHashMap<>();
-
-              // Tests many servers at once and connects as soon as a few good ones answer.
-              void prepare() {
-                  List<String[]> mine = new ArrayList<>(), others = new ArrayList<>();
-                  for (Map.Entry<String, List<String[]>> e : servers.entrySet())
-                      (e.getKey().equals(selected) ? mine : others).addAll(e.getValue());
-                  if (mine.isEmpty() && others.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
-                  others.sort((a, b) -> Double.compare(rank(b), rank(a)));
-                  String first = preferred != null ? preferred : selected == null ? prefs.getString("last", null) : null;
-                  boolean country = !mine.isEmpty();
-                  int ticket = ++generation;
-                  wanted = true;
-                  // servers already known to work: connect at once, without testing again
-                  List<String[]> known = new ArrayList<>(country ? mine : others);
-                  known.removeIf(x -> { Long ms = alive.get(x[1]); return ms == null || ms < 0; });
-                  if (!known.isEmpty()) {
-                      known.sort((x, y) -> Double.compare(score(y), score(x)));
-                      for (String[] x : known) if (x[1].equals(first)) { known.remove(x); known.add(0, x); break; }
-                      List<String[]> backup = new ArrayList<>(others);
-                      backup.removeAll(known);
-                      queue = new ArrayList<>(known.subList(0, Math.min(country ? 3 : 6, known.size())));
-                      queue.addAll(backup);
-                      paint(1, "Connecting...");
-                      connect();
-                      return;
-                  }
-                  paint(1, "Testing servers...");
-                  target = 30;
-                  new Thread(() -> {
-                      List<String[]> test = new ArrayList<>(mine);
-                      test.addAll(others.subList(0, Math.min(60, others.size())));
-                      java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(32);
-                      java.util.concurrent.CompletionService<String[]> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
-                      for (String[] p : test) done.submit(() -> { alive.put(p[1], probe(p)); return p; });
-                      List<String[]> good = new ArrayList<>(), spare = new ArrayList<>();
-                      long end = System.currentTimeMillis() + 3000;
-                      try {
-                          for (int n = 0; n < test.size(); n++) {
-                              java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
-                                  java.util.concurrent.TimeUnit.MILLISECONDS);
-                              if (next == null) break;
-                              String[] p = next.get();
-                              if (alive.get(p[1]) < 0) continue;
-                              (mine.contains(p) ? good : spare).add(p);
-                              // once one fitting server answers, wait only a moment for better ones
-                              if (country ? !good.isEmpty() : !spare.isEmpty()) end = Math.min(end, System.currentTimeMillis() + 300);
-                          }
-                      } catch (Exception ignored) { }
-                      pool.shutdownNow();
-                      good.sort((x, y) -> Double.compare(score(y), score(x)));
-                      spare.sort((x, y) -> Double.compare(score(y), score(x)));
-                      List<String[]> order = new ArrayList<>(good);
-                      order.addAll(spare);
-                      if (order.isEmpty()) order.addAll(test);  // the test itself may be blocked
-                      for (String[] p : order)
-                          if (p[1].equals(first)) { order.remove(p); order.add(0, p); break; }
-                      runOnUiThread(() -> {
-                          if (ticket != generation) return;
-                          queue = order;
-                          connect();
-                      });
-                  }).start();
-              }
-
-              // Sends the first OpenVPN packet: only a working server answers it. Returns ms, or -1.
-              long probe(String[] p) {
-                  try {
-                      String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
-                      java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^remote (\\S+) (\\d+)").matcher(config);
-                      if (!m.find()) return -1;
-                      InetSocketAddress address = new InetSocketAddress(m.group(1), Integer.parseInt(m.group(2)));
-                      byte[] hello = new byte[14], session = new byte[8];
-                      new java.util.Random().nextBytes(session);
-                      hello[0] = 0x38;
-                      System.arraycopy(session, 0, hello, 1, 8);
-                      long start = System.currentTimeMillis();
-                      if (config.contains("proto tcp")) {
-                          try (Socket socket = new Socket()) {
-                              socket.connect(address, 1800);
-                              socket.setSoTimeout(1800);
-                              DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-                              byte[] framed = new byte[16];
-                              framed[1] = 14;
-                              System.arraycopy(hello, 0, framed, 2, 14);
-                              out.write(framed);
-                              DataInputStream in = new DataInputStream(socket.getInputStream());
-                              in.readUnsignedShort();
-                              if (in.readUnsignedByte() >> 3 != 8) return -1;
-                          }
-                      } else {
-                          try (DatagramSocket socket = new DatagramSocket()) {
-                              socket.setSoTimeout(1800);
-                              socket.send(new DatagramPacket(hello, hello.length, address));
-                              DatagramPacket reply = new DatagramPacket(new byte[128], 128);
-                              socket.receive(reply);
-                              if ((reply.getData()[0] & 0xFF) >> 3 != 8) return -1;
-                          }
-                      }
-                      return System.currentTimeMillis() - start;
-                  } catch (Exception e) { return -1; }
-              }
-
-              // Checks every server in the background so that the list shows only working ones.
-              void scan() {
-                  if (active) return;
-                  List<String[]> all = new ArrayList<>();
-                  for (List<String[]> list : servers.values()) all.addAll(list);
-                  java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(24);
-                  for (String[] p : all) pool.execute(() -> { long ms = probe(p); if (!active) alive.put(p[1], ms); });
-                  pool.shutdown();
-              }
-
-              // Fast from here and high capacity.
-              double score(String[] p) {
-                  Long ms = alive.get(p[1]);
-                  double capacity = 1;
-                  try { capacity += Double.parseDouble(p[4]); } catch (Exception ignored) { }
-                  return ms == null || ms < 0 ? 0 : Math.sqrt(capacity) / (ms + 60);
-              }
-
-              boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
-
-              double speed(String[] p) {
-                  Long ms = alive.get(p[1]);
-                  return ms == null || ms < 0 ? rank(p) / 1e9 : 1000.0 / (ms + 1);
-              }
-
-              void connect() {
-                          if (queue == null) { prepare(); return; }
-                  try {
-                      Intent i = VpnService.prepare(this);
-                      if (i != null) { startActivityForResult(i, 2); return; }
-                      String[] p = queue.get(attempt++ % queue.size());
-                      current = p[1];
-                      server = p[5];
-                      mapCode = p[6];
-                      String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
-                      config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
-                      if (!p[5].equals(prefs.getString("recent0", null)))
-                          prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
-                      cards();
-                      wanted = true;
-                      if (selected != null && !p[5].equals(selected)) {
-                          Toast.makeText(this, tr("Country unavailable, using the fastest: ") + p[5], Toast.LENGTH_LONG).show();
-                          selected = null;
-                          cards();
-                      }
-                      connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
-                      paint(1, "Connecting...\n" + connectedTo);
-                      if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
-                      target = Math.max(target, 35);
-                      startEngine(config);
-                      handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 13000);
-                  } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
-              }
-
-              protected void onDestroy() {
-                  handler.removeCallbacks(failover);
-                  handler.removeCallbacks(reload);
-                          handler.removeCallbacks(autoStart);
-                  VpnStatus.removeStateListener(listener);
-                  VpnStatus.removeByteCountListener(bytes);
-                  unbindService(connection);
-                  super.onDestroy();
-              }
-          }
-          EOF
-          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
-          cat > patch.py <<'EOF'
-          import re,os
-          p='ics/main/build.gradle.kts'
-          s=open(p).read()
-          n=os.environ['GITHUB_RUN_NUMBER']
-          s=s.replace('minSdk = 23','minSdk = 24\n        applicationId = "my.vpn"\n        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }',1)
-          s=re.sub(r'versionCode = \d+','versionCode = '+n,s,count=1)
-          s+='''
-          if (file("key.jks").exists()) android.signingConfigs.getByName("debug") {
-              storeFile = file("key.jks")
-              storePassword = "hiwavpn"
-              keyAlias = "hiwa"
-              keyPassword = "hiwavpn"
-          }
-          '''
-          open(p,'w').write(s)
-          EOF
-          python3 patch.py
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - name: Build with the OpenVPN engine
-        working-directory: ics
-        run: ./gradlew :main:assembleSkeletonOvpn2Debug --no-daemon
-      - run: cp "$(find ics/main/build/outputs/apk -name '*.apk' | head -1)" HiwaVPN.apk
-      - uses: actions/upload-artifact@v4
-        with: {name: HiwaVPN, path: HiwaVPN.apk}
-      - run: gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "Engine from github.com/schwabe/ics-openvpn (GPL v2) commit 406ca60. App source is in this repository."
-        env:
-          GH_TOKEN: ${{ github.token }}
+                            
