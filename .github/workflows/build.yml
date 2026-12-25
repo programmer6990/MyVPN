@@ -288,11 +288,27 @@ jobs:
                   }
               }
 
+              private String setting(String key, String fallback) {
+                  return getSharedPreferences("warp", MODE_PRIVATE).getString(key, fallback);
+              }
+
+              // The person's choices replace the ones the automatic attempt would use.
+              private String withSettings(String options) {
+                  String scan = setting("scan", ""), noize = setting("noize", ""), peer = setting("peer", "");
+                  if (!scan.isEmpty()) options = options.replaceAll("--scan \\S+", "") + " --scan " + scan;
+                  if (!noize.isEmpty()) options = options.replaceAll("--noize \\S+", "") + " --noize " + noize;
+                  options = options.replaceAll("--dns \\S+", "") + " --dns " + setting("dns", "1.1.1.1,1.0.0.1");
+                  if (!setting("fragment", "").isEmpty() && !options.contains("--fragment")) options += " --fragment";
+                  if (!peer.isEmpty())
+                      options = options.replace("--wiw-scan", "") + (options.contains("--gool-classic") ? " --wg-peer " : " --peer ") + peer;
+                  return options.trim();
+              }
+
               private Process launch(String options, String title, Thread me) throws IOException {
                   List<String> command = new ArrayList<>();
                   command.add(getApplicationInfo().nativeLibraryDir + "/libaether.so");
-                  command.addAll(Arrays.asList(options.split(" ")));
-                  command.addAll(Arrays.asList("-4", "--bind", "127.0.0.1:1819"));
+                  command.addAll(Arrays.asList(withSettings(options).split("\\s+")));
+                  command.addAll(Arrays.asList(setting("ip", "-4"), "--bind", "127.0.0.1:1819"));
                   ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
                   builder.environment().put("HOME", getFilesDir().getPath());
                   builder.environment().put("TMPDIR", getCacheDir().getPath());
@@ -322,7 +338,7 @@ jobs:
               private synchronized boolean connect(Thread me) throws Exception {
                   if (worker != me || state == 0) return false;
                   Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
-                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
+                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer(setting("dns", "1.1.1.1,1.0.0.1").split(",")[0])
                       .addAddress("fc00::1", 128).addRoute("::", 0);
                   vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
                   for (String app : getSharedPreferences("hiwa", MODE_PRIVATE).getStringSet("excluded", new HashSet<>()))
@@ -693,26 +709,27 @@ jobs:
                       .show();
               }
 
-              // Everything that is not needed on the main screen, on one sheet.
-              void settings() {
+              // Settings in two tabs, one for each engine, with shared options below.
+              void settings() { settings(warpMode()); }
+
+              void settings(boolean warpTab) {
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
                   box.setBackground(panel(26));
                   box.setPadding(0, dp(8), 0, dp(22));
-                  text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
-                  boolean auto = prefs.getBoolean("auto", false);
-                  setting(box, sheet, R.drawable.ic_star, "Favorites", "", () -> showFavorites());
-                  setting(box, sheet, R.drawable.ic_clock, "Recent", "", () -> showRecent());
-                  setting(box, sheet, R.drawable.ic_bolt, "Auto connect", tr(auto ? "On" : "Off"),
-                      () -> { prefs.edit().putBoolean("auto", !auto).apply(); settings(); });
-                  setting(box, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
-                  setting(box, sheet, R.drawable.ic_data, "Skip apps",
-                      String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
-                  setting(box, sheet, R.drawable.ic_up, "Kill Switch", "", () -> killSwitch());
-                  setting(box, sheet, R.drawable.ic_chart, "Statistics", "", () -> statistics());
-                  setting(box, sheet, R.drawable.ic_refresh, "Update", "", () -> { load(); checkUpdate(); });
-                  text(box, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
+                  text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(10));
+                  LinearLayout tabs = new LinearLayout(this);
+                  tabs.setBackground(panel(20));
+                  tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
+                  box.addView(tabs, box(-1, dp(42), 0, 14));
+                  LinearLayout body = column(box, new LinearLayout.LayoutParams(-1, -2));
+                  TextView open = label(tabs, "OpenVPN", 14, 1), warp = label(tabs, "WARP", 14, 1);
+                  open.getLayoutParams().height = -1;
+                  warp.getLayoutParams().height = -1;
+                  open.setOnClickListener(v -> fillSettings(sheet, body, open, warp, false));
+                  warp.setOnClickListener(v -> fillSettings(sheet, body, open, warp, true));
+                  fillSettings(sheet, body, open, warp, warpTab);
                   ScrollView scroll = new ScrollView(this);
                   scroll.addView(box);
                   sheet.setContentView(scroll);
@@ -721,6 +738,122 @@ jobs:
                   window.setGravity(Gravity.BOTTOM);
                   sheet.show();
                   window.setLayout(-1, -2);
+              }
+
+              void heading(LinearLayout body, String value) {
+                  TextView t = text(body, tr(value), 13, 0xFF26E0A0);
+                  t.setGravity(Gravity.START);
+                  t.setPadding(dp(22), dp(16), dp(22), 0);
+              }
+
+              void fillSettings(Dialog sheet, LinearLayout body, TextView open, TextView warp, boolean warpTab) {
+                  TextView on = warpTab ? warp : open, off = warpTab ? open : warp;
+                  on.setBackground(shape(17, 0xFF26E0A0, 0xFF26E0A0));
+                  on.setTextColor(0xFF04291B);
+                  off.setBackground(null);
+                  off.setTextColor(0xFF8A94A8);
+                  body.removeAllViews();
+                  if (warpTab) {
+                      SharedPreferences w = getSharedPreferences("warp", MODE_PRIVATE);
+                      heading(body, "Connection");
+                      setting(body, sheet, R.drawable.ic_bolt, "WARP protocol", warpModes[w.getInt("protocol", 0)],
+                          () -> pickValue("WARP protocol", "protocol_name", warpModes, warpModes, true));
+                      choice(body, sheet, R.drawable.ic_refresh, "Scan mode", "scan",
+                          new String[]{"", "turbo", "balanced", "thorough", "verified", "ironclad"},
+                          new String[]{"Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad"});
+                      choice(body, sheet, R.drawable.ic_data, "Obfuscation", "noize",
+                          new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
+                          new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
+                      heading(body, "Network");
+                      choice(body, sheet, R.drawable.ic_globe, "IP version", "ip",
+                          new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
+                      choice(body, sheet, R.drawable.ic_globe, "DNS", "dns",
+                          new String[]{"1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112"},
+                          new String[]{"Cloudflare", "Google", "Quad9"});
+                      choice(body, sheet, R.drawable.ic_up, "TLS fragment", "fragment",
+                          new String[]{"", "on"}, new String[]{"Auto", "On"});
+                      String peer = w.getString("peer", "");
+                      setting(body, sheet, R.drawable.ic_gear, "Server", peer.isEmpty() ? tr("Automatic") : peer, () -> editServer());
+                      heading(body, "Account and log");
+                      setting(body, sheet, R.drawable.ic_clock, "New WARP account", "", () -> resetAccount());
+                      setting(body, sheet, R.drawable.ic_chart, "Copy log", "", () -> {
+                          ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                              .setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
+                          settings(true);
+                      });
+                  } else {
+                      boolean auto = prefs.getBoolean("auto", false);
+                      heading(body, "Servers");
+                      setting(body, sheet, R.drawable.ic_star, "Favorites", "", () -> showFavorites());
+                      setting(body, sheet, R.drawable.ic_clock, "Recent", "", () -> showRecent());
+                      setting(body, sheet, R.drawable.ic_refresh, "Update", "", () -> { load(); checkUpdate(); });
+                      setting(body, sheet, R.drawable.ic_bolt, "Auto connect", tr(auto ? "On" : "Off"),
+                          () -> { prefs.edit().putBoolean("auto", !auto).apply(); settings(false); });
+                  }
+                  heading(body, "General");
+                  setting(body, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
+                  setting(body, sheet, R.drawable.ic_data, "Skip apps",
+                      String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
+                  setting(body, sheet, R.drawable.ic_up, "Kill Switch", "", () -> killSwitch());
+                  setting(body, sheet, R.drawable.ic_chart, "Statistics", "", () -> statistics());
+                  text(body, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
+              }
+
+              void choice(LinearLayout body, Dialog sheet, int image, String name, String key, String[] values, String[] names) {
+                  String now = getSharedPreferences("warp", MODE_PRIVATE).getString(key, values[0]);
+                  int at = Math.max(0, Arrays.asList(values).indexOf(now));
+                  setting(body, sheet, image, name, names[at], () -> pickValue(name, key, values, names, false));
+              }
+
+              void pickValue(String title, String key, String[] values, String[] names, boolean protocol) {
+                  SharedPreferences w = getSharedPreferences("warp", MODE_PRIVATE);
+                  int at = protocol ? w.getInt("protocol", 0) : Math.max(0, Arrays.asList(values).indexOf(w.getString(key, values[0])));
+                  dialog(title).setSingleChoiceItems(names, at, (d, i) -> {
+                      if (protocol) w.edit().putInt("protocol", i).remove("last_ok").apply();
+                      else w.edit().putString(key, values[i]).remove("last_ok").apply();
+                      d.dismiss();
+                      applied();
+                  }).setOnCancelListener(d -> settings(true)).show();
+              }
+
+              void applied() {
+                  if (WarpService.state != 0) Toast.makeText(this, tr("Reconnect to apply"), Toast.LENGTH_SHORT).show();
+                  cards();
+                  settings(true);
+              }
+
+              void editServer() {
+                  SharedPreferences w = getSharedPreferences("warp", MODE_PRIVATE);
+                  EditText field = new EditText(this);
+                  field.setSingleLine();
+                  field.setHint("162.159.192.1:2408");
+                  field.setText(w.getString("peer", ""));
+                  dialog("Server").setView(field)
+                      .setPositiveButton("OK", (d, i) -> {
+                          String value = field.getText().toString().trim();
+                          if (value.isEmpty() || value.matches("([0-9.]+|\\[[0-9a-fA-F:]+\\]):[0-9]{1,5}")) {
+                              w.edit().putString("peer", value).remove("last_ok").apply();
+                              applied();
+                          } else {
+                              Toast.makeText(this, "IP:port", Toast.LENGTH_SHORT).show();
+                              editServer();
+                          }
+                      })
+                      .setNeutralButton(tr("Automatic"), (d, i) -> { w.edit().remove("peer").apply(); applied(); })
+                      .setNegativeButton(tr("Cancel"), (d, i) -> settings(true)).show();
+              }
+
+              void resetAccount() {
+                  if (WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }
+                  dialog("New WARP account").setMessage(tr("The saved account is deleted and a new one is made on the next connection."))
+                      .setPositiveButton("OK", (d, i) -> {
+                          File[] files = getFilesDir().listFiles();
+                          if (files != null) for (File f : files)
+                              if (f.getName().startsWith("aether") && f.getName().contains(".toml")) f.delete();
+                          getSharedPreferences("warp", MODE_PRIVATE).edit().remove("last_ok").apply();
+                          settings(true);
+                      })
+                      .setNegativeButton(tr("Cancel"), (d, i) -> settings(true)).show();
               }
 
               void setting(LinearLayout box, Dialog sheet, int image, String name, String value, Runnable action) {
@@ -1287,6 +1420,20 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Connection", "اتصال", "پەیوەندی"},
+                  {"Network", "شبکه", "تۆڕ"},
+                  {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
+                  {"Servers", "سرورها", "سێرڤەرەکان"},
+                  {"General", "عمومی", "گشتی"},
+                  {"Scan mode", "حالت اسکن", "جۆری سکان"},
+                  {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},
+                  {"IP version", "نسخه IP", "وەشانی IP"},
+                  {"TLS fragment", "تکه‌تکه کردن TLS", "پارچەکردنی TLS"},
+                  {"Server", "سرور", "سێرڤەر"},
+                  {"Automatic", "خودکار", "خۆکار"},
+                  {"New WARP account", "حساب WARP جدید", "هەژماری نوێی WARP"},
+                  {"Reconnect to apply", "برای اعمال دوباره وصل شوید", "بۆ جێبەجێکردن دووبارە پەیوەست ببە"},
+                  {"The saved account is deleted and a new one is made on the next connection.", "حساب ذخیره‌شده پاک و در اتصال بعدی حساب تازه ساخته می‌شود.", "هەژمارە پاشەکەوتکراوەکە دەسڕدرێتەوە و لە پەیوەندی داهاتوودا دانەیەکی نوێ دروست دەکرێت."},
                   {"Disconnect first", "اول قطع کنید", "سەرەتا پەیوەندی بپچڕێنە"},
                   {"WARP protocol", "پروتکل WARP", "پرۆتۆکۆڵی WARP"},
                   {"Copy log", "کپی گزارش", "کۆپیکردنی لۆگ"},
