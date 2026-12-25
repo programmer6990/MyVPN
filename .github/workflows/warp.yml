@@ -132,23 +132,21 @@ jobs:
               }
 
               // name, seconds, engine options
+              static final String COMMON = " --validate-secs 10 --reconnect-secs 2 --keepalive 5 --dns 1.1.1.1,1.0.0.1 --quick-reconnect";
               static final String[][] ATTEMPTS = {
-                  {"MASQUE fast", "35", "--masque --scan turbo --noize off"},
-                  {"MASQUE", "150", "--masque --scan balanced --noize balanced"},
-                  {"MASQUE HTTP/2", "120", "--masque --h2 --fragment --scan balanced"},
-                  {"Gool", "150", "--gool --scan balanced --noize balanced"},
-                  {"MASQUE strong obfuscation", "200", "--masque --scan thorough --noize gfw"},
+                  {"WARP-in-WARP", "200", "--gool-classic --wiw-scan --scan balanced --noize balanced" + COMMON},
+                  {"WireGuard", "150", "--wg --scan balanced --noize balanced" + COMMON},
+                  {"MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced"},
+                  {"MASQUE HTTP/3", "60", "--masque --scan turbo --noize off"},
               };
               private volatile boolean noGateway;
 
               private void run() {
                   Thread me = Thread.currentThread();
                   android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
-                  int mode = prefs.getInt("auto_mode", 0), good = prefs.getInt("good", -1);
+                  int mode = prefs.getInt("protocol", 0), good = prefs.getInt("last_ok", -1);
                   List<Integer> order = new ArrayList<>();
-                  if (mode == 1) order.addAll(Arrays.asList(0, 1, 4));
-                  else if (mode == 2) order.add(2);
-                  else if (mode == 3) order.add(3);
+                  if (mode >= 1 && mode <= ATTEMPTS.length) order.add(mode - 1);
                   else {
                       if (good >= 0 && good < ATTEMPTS.length) order.add(good);   // what worked last time goes first
                       for (int i = 0; i < ATTEMPTS.length; i++) if (i != good) order.add(i);
@@ -170,7 +168,7 @@ jobs:
                           }
                           if (ok) {
                               if (connect(me)) {
-                                  prefs.edit().putInt("good", order.get(n)).apply();
+                                  prefs.edit().putInt("last_ok", order.get(n)).apply();
                                   process.waitFor();
                                   if (worker == me && state != 0) stop("The engine stopped. Connect again.");
                               }
@@ -287,7 +285,7 @@ jobs:
 
           public class MainActivity extends Activity {
               final Handler handler = new Handler(Looper.getMainLooper());
-              final String[] modes = {"Auto (recommended)", "MASQUE (HTTP/3)", "MASQUE (HTTP/2)", "Gool"};
+              final String[] modes = {"Auto (recommended)", "WARP-in-WARP", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3"};
               TextView button, status, detail, mode;
               SharedPreferences prefs;
               int shown = -1;
@@ -337,12 +335,12 @@ jobs:
                   });
                   mode = text(page, 15, Color.WHITE, -1, dp(60), 0);
                   mode.setBackground(shape(20, 0xFF232B3D, 0xFF1A2130));
-                  mode.setText("Mode: " + modes[prefs.getInt("auto_mode", 0)]);
+                  mode.setText("Mode: " + modes[prefs.getInt("protocol", 0)]);
                   mode.setOnClickListener(v -> {
                       if (WarpService.state != 0) { Toast.makeText(this, "Disconnect first", Toast.LENGTH_SHORT).show(); return; }
                       new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Mode")
                           .setItems(modes, (d, i) -> {
-                              prefs.edit().putInt("auto_mode", i).remove("good").apply();
+                              prefs.edit().putInt("protocol", i).remove("last_ok").apply();
                               mode.setText("Mode: " + modes[i]);
                           }).show();
                   });
