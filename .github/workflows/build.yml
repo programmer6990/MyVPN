@@ -1710,4 +1710,253 @@ jobs:
                       boolean saved = csv == null;
                       try {
                           if (csv != null) {
-                            
+                              try (OutputStream o = new FileOutputStream(cache)) { o.write(csv.getBytes("UTF-8")); }
+                          } else try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
+                      byte[] data = new byte[(int) cache.length()];
+                      in.readFully(data);
+                      csv = new String(data, "UTF-8");
+                  }
+                      } catch (Exception ignored) { }
+                      Map<String, List<String[]>> found = csv == null ? new TreeMap<>() : parse(csv);
+                      runOnUiThread(() -> {
+                          loading = false;
+                          if (!saved) updated = System.currentTimeMillis();
+                          else if (retries++ < 3) handler.postDelayed(reload, 15000);
+                          servers = found;
+                      handler.postDelayed(() -> scan(), 1500);
+                          SharedPreferences.Editor e = prefs.edit();
+                          for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
+                          e.apply();
+                          cards();
+                          if (!active) status.setText(found.isEmpty() ? "Could not load servers"
+                              : saved ? "Using saved servers" : "Not connected");
+                      });
+                  }).start();
+              }
+
+              final Map<String, Long> alive = new java.util.concurrent.ConcurrentHashMap<>();
+
+              // Tests many servers at once and connects as soon as a few good ones answer.
+              void prepare() {
+                  List<String[]> mine = new ArrayList<>(), others = new ArrayList<>();
+                  for (Map.Entry<String, List<String[]>> e : servers.entrySet())
+                      (e.getKey().equals(selected) ? mine : others).addAll(e.getValue());
+                  if (mine.isEmpty() && others.isEmpty()) { show("No servers yet. Tap Refresh"); return; }
+                  others.sort((a, b) -> Double.compare(rank(b), rank(a)));
+                  String first = preferred != null ? preferred : selected == null ? prefs.getString("last", null) : null;
+                  boolean country = !mine.isEmpty();
+                  int ticket = ++generation;
+                  wanted = true;
+                  // servers already known to work: connect at once, without testing again
+                  List<String[]> known = new ArrayList<>(country ? mine : others);
+                  known.removeIf(x -> { Long ms = alive.get(x[1]); return ms == null || ms < 0; });
+                  if (!known.isEmpty()) {
+                      known.sort((x, y) -> Double.compare(score(y), score(x)));
+                      for (String[] x : known) if (x[1].equals(first)) { known.remove(x); known.add(0, x); break; }
+                      List<String[]> backup = new ArrayList<>(others);
+                      backup.removeAll(known);
+                      queue = new ArrayList<>(known.subList(0, Math.min(country ? 3 : 6, known.size())));
+                      queue.addAll(backup);
+                      paint(1, "Connecting...");
+                      connect();
+                      return;
+                  }
+                  paint(1, "Testing servers...");
+                  target = 30;
+                  new Thread(() -> {
+                      List<String[]> test = new ArrayList<>(mine);
+                      test.addAll(others.subList(0, Math.min(60, others.size())));
+                      java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(32);
+                      java.util.concurrent.CompletionService<String[]> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
+                      for (String[] p : test) done.submit(() -> { alive.put(p[1], probe(p)); return p; });
+                      List<String[]> good = new ArrayList<>(), spare = new ArrayList<>();
+                      long end = System.currentTimeMillis() + 3000;
+                      try {
+                          for (int n = 0; n < test.size(); n++) {
+                              java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
+                                  java.util.concurrent.TimeUnit.MILLISECONDS);
+                              if (next == null) break;
+                              String[] p = next.get();
+                              if (alive.get(p[1]) < 0) continue;
+                              (mine.contains(p) ? good : spare).add(p);
+                              // once one fitting server answers, wait only a moment for better ones
+                              if (country ? !good.isEmpty() : !spare.isEmpty()) end = Math.min(end, System.currentTimeMillis() + 300);
+                          }
+                      } catch (Exception ignored) { }
+                      pool.shutdownNow();
+                      good.sort((x, y) -> Double.compare(score(y), score(x)));
+                      spare.sort((x, y) -> Double.compare(score(y), score(x)));
+                      List<String[]> order = new ArrayList<>(good);
+                      order.addAll(spare);
+                      if (order.isEmpty()) order.addAll(test);  // the test itself may be blocked
+                      for (String[] p : order)
+                          if (p[1].equals(first)) { order.remove(p); order.add(0, p); break; }
+                      runOnUiThread(() -> {
+                          if (ticket != generation) return;
+                          queue = order;
+                          connect();
+                      });
+                  }).start();
+              }
+
+              // Sends the first OpenVPN packet: only a working server answers it. Returns ms, or -1.
+              long probe(String[] p) {
+                  try {
+                      String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
+                      java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^remote (\\S+) (\\d+)").matcher(config);
+                      if (!m.find()) return -1;
+                      InetSocketAddress address = new InetSocketAddress(m.group(1), Integer.parseInt(m.group(2)));
+                      byte[] hello = new byte[14], session = new byte[8];
+                      new java.util.Random().nextBytes(session);
+                      hello[0] = 0x38;
+                      System.arraycopy(session, 0, hello, 1, 8);
+                      long start = System.currentTimeMillis();
+                      if (config.contains("proto tcp")) {
+                          try (Socket socket = new Socket()) {
+                              socket.connect(address, 1800);
+                              socket.setSoTimeout(1800);
+                              DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                              byte[] framed = new byte[16];
+                              framed[1] = 14;
+                              System.arraycopy(hello, 0, framed, 2, 14);
+                              out.write(framed);
+                              DataInputStream in = new DataInputStream(socket.getInputStream());
+                              in.readUnsignedShort();
+                              if (in.readUnsignedByte() >> 3 != 8) return -1;
+                          }
+                      } else {
+                          try (DatagramSocket socket = new DatagramSocket()) {
+                              socket.setSoTimeout(1800);
+                              socket.send(new DatagramPacket(hello, hello.length, address));
+                              DatagramPacket reply = new DatagramPacket(new byte[128], 128);
+                              socket.receive(reply);
+                              if ((reply.getData()[0] & 0xFF) >> 3 != 8) return -1;
+                          }
+                      }
+                      return System.currentTimeMillis() - start;
+                  } catch (Exception e) { return -1; }
+              }
+
+              // Checks every server in the background so that the list shows only working ones.
+              void scan() {
+                  if (active) return;
+                  List<String[]> all = new ArrayList<>();
+                  for (List<String[]> list : servers.values()) all.addAll(list);
+                  java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(24);
+                  for (String[] p : all) pool.execute(() -> { long ms = probe(p); if (!active) alive.put(p[1], ms); });
+                  pool.shutdown();
+              }
+
+              // Fast from here and high capacity.
+              double score(String[] p) {
+                  Long ms = alive.get(p[1]);
+                  double capacity = 1;
+                  try { capacity += Double.parseDouble(p[4]); } catch (Exception ignored) { }
+                  return ms == null || ms < 0 ? 0 : Math.sqrt(capacity) / (ms + 60);
+              }
+
+              boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
+
+              double speed(String[] p) {
+                  Long ms = alive.get(p[1]);
+                  return ms == null || ms < 0 ? rank(p) / 1e9 : 1000.0 / (ms + 1);
+              }
+
+              void connect() {
+                          if (queue == null) { prepare(); return; }
+                  try {
+                      Intent i = VpnService.prepare(this);
+                      if (i != null) { startActivityForResult(i, 2); return; }
+                      String[] p = queue.get(attempt++ % queue.size());
+                      current = p[1];
+                      server = p[5];
+                      mapCode = p[6];
+                      String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
+                      config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
+                      if (!p[5].equals(prefs.getString("recent0", null)))
+                          prefs.edit().putString("recent1", prefs.getString("recent0", null)).putString("recent0", p[5]).apply();
+                      cards();
+                      wanted = true;
+                      if (selected != null && !p[5].equals(selected)) {
+                          Toast.makeText(this, tr("Country unavailable, using the fastest: ") + p[5], Toast.LENGTH_LONG).show();
+                          selected = null;
+                          cards();
+                      }
+                      connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
+                      paint(1, "Connecting...\n" + connectedTo);
+                      if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
+                      target = Math.max(target, 35);
+                      startEngine(config);
+                      handler.removeCallbacks(failover);
+                      handler.postDelayed(failover, 13000);
+                  } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
+              }
+
+              protected void onDestroy() {
+                  handler.removeCallbacks(failover);
+                  handler.removeCallbacks(reload);
+                          handler.removeCallbacks(autoStart);
+                  VpnStatus.removeStateListener(listener);
+                  VpnStatus.removeByteCountListener(bytes);
+                  unbindService(connection);
+                  handler.removeCallbacks(warpWatch);
+                  super.onDestroy();
+              }
+          }
+          EOF
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
+          cat > patch.py <<'EOF'
+          import re,os
+          p='ics/main/build.gradle.kts'
+          s=open(p).read()
+          n=os.environ['GITHUB_RUN_NUMBER']
+          s=s.replace('minSdk = 23','minSdk = 26\n        applicationId = "my.vpn"\n        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }',1)
+          s=re.sub(r'versionCode = \d+','versionCode = '+n,s,count=1)
+          s+='''
+          if (file("key.jks").exists()) android.signingConfigs.getByName("debug") {
+              storeFile = file("key.jks")
+              storePassword = "hiwavpn"
+              keyAlias = "hiwa"
+              keyPassword = "hiwavpn"
+          }
+          '''
+          open(p,'w').write(s)
+          EOF
+          python3 patch.py
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Add the WARP engine
+        run: |
+          set -e
+          trap 'echo "::error title=WARP engine::failed command: $BASH_COMMAND"' ERR
+          L=$PWD/ics/main/src/skeleton/jniLibs
+          mkdir -p $L/arm64-v8a $L/armeabi-v7a
+          # Official Aether engine (AGPL-3.0), checked against its published SHA-256
+          U=https://github.com/CluvexStudio/Aether/releases/download/v2.5.0
+          for pair in arm64:arm64-v8a:24e5ada7cab528da4c876c6686c3b67f3500a70e4a146139f18a620800c12c5f armv7:armeabi-v7a:15b30531c8357da2181f693cd4d5cc99f17db03b1b8c0f1f3493b41e73ea4581; do
+            IFS=: read name abi sum <<< "$pair"
+            curl -fsSL --retry 3 $U/aether-android-$name.tar.gz -o $name.tar.gz
+            echo "$sum  $name.tar.gz" | sha256sum -c
+            tar xzf $name.tar.gz aether && mv aether $L/$abi/libaether.so
+          done
+          # Tunnel to SOCKS library (MIT), built from source
+          git clone -q --depth 1 --branch 2.9.3 --recursive --shallow-submodules https://github.com/heiher/hev-socks5-tunnel hev/jni
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if ! (cd hev && "$NDK/ndk-build" -j4 APP_ABI="arm64-v8a armeabi-v7a" APP_CFLAGS="-O3 -DLWIP_ERRNO_STDINCLUDE=1") > ndk.log 2>&1; then
+            cat ndk.log
+            msg="NDK $(basename "$NDK"): $(grep -iE -A2 'error|fail|\*\*\*' ndk.log | head -30)"
+            msg="${msg//'%'/%25}"
+            echo "::error title=NDK error::${msg//$'\n'/%0A}"
+            exit 1
+          fi
+          cp hev/libs/arm64-v8a/libhev-socks5-tunnel.so $L/arm64-v8a/
+          cp hev/libs/armeabi-v7a/libhev-socks5-tunnel.so $L/armeabi-v7a/
+      - name: Build with the OpenVPN engine
+        working-directory: ics
+        run: ./gradlew :main:assembleSkeletonOvpn2Debug --no-daemon
+      - run: cp "$(find ics/main/build/outputs/apk -name '*.apk' | head -1)" HiwaVPN.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: HiwaVPN, path: HiwaVPN.apk}
+      - run: gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "Engines from github.com/schwabe/ics-openvpn (GPL v2) 406ca60, github.com/CluvexStudio/Aether v2.5.0 (AGPL-3.0), heiher/hev-socks5-tunnel (MIT). App source is in this repository."
+        env:
+          GH_TOKEN: ${{ github.token }}
