@@ -131,52 +131,107 @@ jobs:
                   return START_STICKY;
               }
 
+              // name, seconds, engine options
+              static final String[][] ATTEMPTS = {
+                  {"MASQUE fast", "35", "--masque --scan turbo --noize off"},
+                  {"MASQUE", "150", "--masque --scan balanced --noize balanced"},
+                  {"MASQUE HTTP/2", "120", "--masque --h2 --fragment --scan balanced"},
+                  {"Gool", "150", "--gool --scan balanced --noize balanced"},
+                  {"MASQUE strong obfuscation", "200", "--masque --scan thorough --noize gfw"},
+              };
+              private volatile boolean noGateway;
+
               private void run() {
                   Thread me = Thread.currentThread();
-                  int mode = getSharedPreferences("warp", MODE_PRIVATE).getInt("mode", 0);
+                  android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
+                  int mode = prefs.getInt("auto_mode", 0), good = prefs.getInt("good", -1);
+                  List<Integer> order = new ArrayList<>();
+                  if (mode == 1) order.addAll(Arrays.asList(0, 1, 4));
+                  else if (mode == 2) order.add(2);
+                  else if (mode == 3) order.add(3);
+                  else {
+                      if (good >= 0 && good < ATTEMPTS.length) order.add(good);   // what worked last time goes first
+                      for (int i = 0; i < ATTEMPTS.length; i++) if (i != good) order.add(i);
+                  }
                   try {
-                      List<String> command = new ArrayList<>(Arrays.asList(getApplicationInfo().nativeLibraryDir + "/libaether.so",
-                          mode == 2 ? "--gool" : "--masque", "--turbo", "-4", "--bind", "127.0.0.1:1819"));
-                      if (mode == 1) command.add("--h2");
-                      ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
-                      builder.environment().put("HOME", getFilesDir().getPath());
-                      builder.environment().put("AETHER_CONFIG_DIR", getFilesDir().getPath());
-                      Process process = builder.start();
-                      engine = process;
-                      new Thread(() -> {
-                          try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                              for (String line; (line = r.readLine()) != null; )
-                                  {
-                                      log.append(line.replaceAll("\u001B\\[[0-9;]*m", "")).append('\n');
-                                      if (log.length() > 12000) log.delete(0, log.length() - 8000);
-                                      if (worker == me && state == 1) message = lastLines();
-                                  }
-                          } catch (IOException ignored) { }
-                          if (worker == me && state != 0) stop("The engine stopped. " + message);
-                      }).start();
-                      long end = System.currentTimeMillis() + 180000;
-                      while (!works()) {   // a real request must pass through the tunnel
+                      for (int n = 0; n < order.size(); n++) {
+                          String[] attempt = ATTEMPTS[order.get(n)];
                           if (worker != me || state == 0) return;
-                          if (System.currentTimeMillis() > end) throw new IOException("Timed out. Try another mode.\n" + lastLines());
-                          Thread.sleep(1000);
+                          String title = "Trying " + (n + 1) + " of " + order.size() + ": " + attempt[0];
+                          message = title;
+                          log.append("=== ").append(title).append(" ===\n");
+                          Process process = launch(attempt[2], title, me);
+                          long end = System.currentTimeMillis() + Integer.parseInt(attempt[1]) * 1000L;
+                          boolean ok = false;
+                          while (System.currentTimeMillis() < end && alive(process) && !(noGateway && n + 1 < order.size())) {
+                              if (worker != me || state == 0) return;
+                              if (works()) { ok = true; break; }
+                              Thread.sleep(1000);
+                          }
+                          if (ok) {
+                              if (connect(me)) {
+                                  prefs.edit().putInt("good", order.get(n)).apply();
+                                  process.waitFor();
+                                  if (worker == me && state != 0) stop("The engine stopped. Connect again.");
+                              }
+                              return;
+                          }
+                          process.destroy();
+                          process.waitFor();
                       }
-                      Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
-                          .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
-                          .addAddress("fc00::1", 128).addRoute("::", 0);
-                      vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
-                      if (worker != me || state == 0) return;
-                      tun = vpn.establish();
-                      if (tun == null) throw new IOException("VPN permission is missing");
-                      File config = new File(getFilesDir(), "tunnel.yml");
-                      try (Writer w = new FileWriter(config)) {
-                          w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: 1819\n  address: 127.0.0.1\n  udp: 'udp'\n");
-                      }
-                      TProxyService.TProxyStartService(config.getPath(), tun.getFd());
-                      state = 2;
-                      message = "";
+                      if (worker == me && state != 0) stop("No route found on this network. Copy the log and send it.");
                   } catch (Exception e) {
                       if (worker == me && state != 0) stop("Error: " + e.getMessage());
                   }
+              }
+
+              private Process launch(String options, String title, Thread me) throws IOException {
+                  List<String> command = new ArrayList<>();
+                  command.add(getApplicationInfo().nativeLibraryDir + "/libaether.so");
+                  command.addAll(Arrays.asList(options.split(" ")));
+                  command.addAll(Arrays.asList("-4", "--bind", "127.0.0.1:1819"));
+                  ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
+                  builder.environment().put("HOME", getFilesDir().getPath());
+                  builder.environment().put("TMPDIR", getCacheDir().getPath());
+                  builder.environment().put("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts");
+                  noGateway = false;
+                  Process process = builder.start();
+                  engine = process;
+                  new Thread(() -> {
+                      try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                          for (String line; (line = r.readLine()) != null; ) {
+                              String clean = line.replaceAll("\u001B\\[[0-9;]*m", "");
+                              log.append(clean).append('\n');
+                              if (log.length() > 40000) log.delete(0, log.length() - 30000);
+                              if (engine != process) continue;
+                              if (clean.contains("no usable")) noGateway = true;
+                              if (state == 1 && worker == me) message = title + "\n\n" + clean.replaceAll("^\\[[^\\]]*\\]\\s*", "");
+                          }
+                      } catch (IOException ignored) { }
+                  }).start();
+                  return process;
+              }
+
+              private boolean alive(Process p) {
+                  try { p.exitValue(); return false; } catch (IllegalThreadStateException e) { return true; }
+              }
+
+              private synchronized boolean connect(Thread me) throws Exception {
+                  if (worker != me || state == 0) return false;
+                  Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
+                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
+                      .addAddress("fc00::1", 128).addRoute("::", 0);
+                  vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
+                  tun = vpn.establish();
+                  if (tun == null) throw new IOException("VPN permission is missing");
+                  File config = new File(getFilesDir(), "tunnel.yml");
+                  try (Writer w = new FileWriter(config)) {
+                      w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: 1819\n  address: 127.0.0.1\n  udp: 'udp'\n");
+                  }
+                  TProxyService.TProxyStartService(config.getPath(), tun.getFd());
+                  state = 2;
+                  message = "";
+                  return true;
               }
 
               private boolean works() {
@@ -232,7 +287,7 @@ jobs:
 
           public class MainActivity extends Activity {
               final Handler handler = new Handler(Looper.getMainLooper());
-              final String[] modes = {"MASQUE (HTTP/3)", "MASQUE (HTTP/2)", "Gool"};
+              final String[] modes = {"Auto (recommended)", "MASQUE (HTTP/3)", "MASQUE (HTTP/2)", "Gool"};
               TextView button, status, detail, mode;
               SharedPreferences prefs;
               int shown = -1;
@@ -282,12 +337,12 @@ jobs:
                   });
                   mode = text(page, 15, Color.WHITE, -1, dp(60), 0);
                   mode.setBackground(shape(20, 0xFF232B3D, 0xFF1A2130));
-                  mode.setText("Mode: " + modes[prefs.getInt("mode", 0)]);
+                  mode.setText("Mode: " + modes[prefs.getInt("auto_mode", 0)]);
                   mode.setOnClickListener(v -> {
                       if (WarpService.state != 0) { Toast.makeText(this, "Disconnect first", Toast.LENGTH_SHORT).show(); return; }
                       new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Mode")
                           .setItems(modes, (d, i) -> {
-                              prefs.edit().putInt("mode", i).apply();
+                              prefs.edit().putInt("auto_mode", i).remove("good").apply();
                               mode.setText("Mode: " + modes[i]);
                           }).show();
                   });
