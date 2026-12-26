@@ -68,6 +68,9 @@ jobs:
           python3 ico.py
           curl -fsSL --retry 3 https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi -o openvpn.msi
           test $(stat -c %s openvpn.msi) -gt 3000000
+          curl -fsSL --retry 3 https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-windows-x86_64.zip -o aether.zip
+          echo "5e1200abf0c4ad0ed26677d4af8622b08aa4adb8005abd9bd28ed1e03102ed0e  aether.zip" | sha256sum -c
+          unzip -o -j aether.zip aether.exe
           cat > HiwaVPN.cs <<'EOF'
           using System;
           using System.Collections.Generic;
@@ -120,11 +123,12 @@ jobs:
                   tree.BackColor = Card; tree.ForeColor = Color.White; tree.BorderStyle = BorderStyle.None;
                   tree.HideSelection = false; tree.Font = new Font("Segoe UI", 11);
                   power.Text = "CONNECT";
+                  LoadEngineChoice();
                   animation.Tick += (s, e) =>
                   {
                       if (State() == 1)
                       {
-                          if (!power.Enabled) target = 30;
+                          if (!warp && !power.Enabled) target = 30;
                           shown += shown < target ? Math.Min(2f, target - shown) : shown < 95 ? 0.06f : 0;
                           Invalidate();
                       }
@@ -142,21 +146,21 @@ jobs:
                   {
                       float x = e.X / zoom, y = e.Y / zoom;
                       Cursor = Math.Pow(x - 180, 2) + Math.Pow(y - 162, 2) < 66 * 66 || y > 674 && y < 750 || x > 308 && y < 58
-                          ? Cursors.Hand : Cursors.Default;
+                          || x > 14 && x < 130 && y > 24 && y < 56 ? Cursors.Hand : Cursors.Default;
                   };
-                  FormClosing += (s, e) => Stop("Not connected");
+                  FormClosing += (s, e) => { StopWarp(""); Stop("Not connected"); };
                   Extras();
                   Shown += async (s, e) =>
                   {
                       FindHome();
                       await LoadServers();
-                      if (File.Exists(AutoFile) && vpn == null && servers.Count > 0) Start();
+                      if (File.Exists(AutoFile) && State() == 0) { if (warp) StartWarp(); else if (servers.Count > 0) Start(); }
                   };
                   retry.Tick += async (s, e) => { retry.Stop(); await LoadServers(); };
                   Activated += async (s, e) => { if (updated != DateTime.MinValue && vpn == null && (DateTime.Now - updated).TotalMinutes > 5) await LoadServers(); };
               }
 
-              int State() { return !power.Enabled || timeout.Enabled ? 1 : vpn != null ? 2 : 0; }
+              int State() { return warp ? warpState : !power.Enabled || timeout.Enabled ? 1 : vpn != null ? 2 : 0; }
 
               string T(string text)
               {
@@ -167,8 +171,9 @@ jobs:
               void Press(float x, float y)
               {
                   if (Math.Pow(x - 180, 2) + Math.Pow(y - 162, 2) < 66 * 66) Toggle();
-                  else if (x > 304 && y < 62) menu.Show(this, new Point((int)(344 * zoom), (int)(58 * zoom)), ToolStripDropDownDirection.BelowLeft);
-                  else if (y > 674 && y < 750) Choose();
+                  else if (x > 304 && y < 62) Settings();
+                  else if (y > 24 && y < 56 && x > 14 && x < 130) ChooseEngine(x >= 72);
+                  else if (y > 674 && y < 750) { if (warp) ProtocolMenu(); else Choose(); }
               }
 
               // Country list in its own window; double-click or Connect starts it.
@@ -268,6 +273,10 @@ jobs:
                   var adapter = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
                       n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
                       && Regex.IsMatch(n.Description, "TAP-Windows|Wintun|OpenVPN", RegexOptions.IgnoreCase));
+                  if (warp) adapter = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Where(n =>
+                      n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                      && n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+                      .OrderByDescending(n => n.GetIPv4Statistics().BytesReceived).FirstOrDefault();
                   if (State() != 2 || adapter == null) { down = up = used = 0; lastBytes = -1; return; }
                   var stats = adapter.GetIPv4Statistics();
                   long received = stats.BytesReceived, sent = stats.BytesSent;
@@ -325,6 +334,435 @@ jobs:
                           g.FillPath(brush, path);
                       }
                   }
+              }
+
+              // ---- second engine: WARP (Aether), used through the Windows system proxy ----
+              bool warp;
+              int warpState, warpRun;
+              Process warpEngine;
+              volatile bool warpListening, warpNoGateway;
+              string warpNote = "";
+              int warpProtocol;
+              readonly StringBuilder warpLog = new StringBuilder();
+              static readonly string[] WarpNames = { "Auto", "Gool", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3" };
+              const string Common = " --validate-secs 10 --reconnect-secs 2 --keepalive 5 --dns 1.1.1.1,1.0.0.1 --quick-reconnect";
+              static readonly string[][] Attempts = {
+                  new[] { "Gool", "200", "--gool-classic --wiw-scan --scan balanced --noize balanced" + Common },
+                  new[] { "WireGuard", "150", "--wg --scan balanced --noize balanced" + Common },
+                  new[] { "MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced" },
+                  new[] { "MASQUE HTTP/3", "60", "--masque --scan turbo --noize off" },
+              };
+              static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+              static readonly string WarpFolder = Path.Combine(Home, "HiwaVPN-warp"), ProxyBackup = Path.Combine(Home, "HiwaVPN.proxy.txt"),
+                  ProtocolFile = Path.Combine(Home, "HiwaVPN.protocol.txt"), EngineFile = Path.Combine(Home, "HiwaVPN.engine.txt"),
+                  TermsFile = Path.Combine(Home, "HiwaVPN.terms");
+              const string ProxyKey = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings", OurProxy = "127.0.0.1:1820";
+
+              [System.Runtime.InteropServices.DllImport("wininet.dll")]
+              static extern bool InternetSetOption(IntPtr handle, int option, IntPtr buffer, int length);
+
+              static void ProxyChanged()
+              {
+                  try { InternetSetOption(IntPtr.Zero, 39, IntPtr.Zero, 0); InternetSetOption(IntPtr.Zero, 37, IntPtr.Zero, 0); }
+                  catch (Exception) { }
+              }
+
+              static void SetProxy()
+              {
+                  using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ProxyKey))
+                  {
+                      if (!File.Exists(ProxyBackup))
+                          File.WriteAllLines(ProxyBackup, new[] { Convert.ToString(key.GetValue("ProxyEnable", 0)),
+                              Convert.ToString(key.GetValue("ProxyServer", "")), Convert.ToString(key.GetValue("ProxyOverride", "")) });
+                      key.SetValue("ProxyServer", OurProxy);
+                      key.SetValue("ProxyOverride", "<local>");
+                      key.SetValue("ProxyEnable", 1, Microsoft.Win32.RegistryValueKind.DWord);
+                  }
+                  ProxyChanged();
+              }
+
+              // Puts back what was there before. Also runs at start, in case the program was closed by force.
+              static void RestoreProxy()
+              {
+                  try
+                  {
+                      if (!File.Exists(ProxyBackup)) return;
+                      var old = File.ReadAllLines(ProxyBackup);
+                      using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ProxyKey))
+                      {
+                          key.SetValue("ProxyEnable", old.Length > 0 && old[0] == "1" ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                          key.SetValue("ProxyServer", old.Length > 1 ? old[1] : "");
+                          key.SetValue("ProxyOverride", old.Length > 2 ? old[2] : "");
+                      }
+                      File.Delete(ProxyBackup);
+                      ProxyChanged();
+                  }
+                  catch (Exception) { }
+              }
+
+              static bool Works()
+              {
+                  try
+                  {
+                      var request = (HttpWebRequest)WebRequest.Create("https://cp.cloudflare.com/generate_204");
+                      request.Proxy = new WebProxy("127.0.0.1", 1820);
+                      request.Timeout = 10000;
+                      using (var response = (HttpWebResponse)request.GetResponse()) return response.StatusCode == HttpStatusCode.NoContent;
+                  }
+                  catch (Exception) { return false; }
+              }
+
+              void LoadEngineChoice()
+              {
+                  RestoreProxy();
+                  warp = File.Exists(EngineFile) && File.ReadAllText(EngineFile) == "warp";
+                  if (File.Exists(ProtocolFile)) int.TryParse(File.ReadAllText(ProtocolFile), out warpProtocol);
+                  warpProtocol = Math.Max(0, Math.Min(WarpNames.Length - 1, warpProtocol));
+              }
+
+              void ChooseEngine(bool useWarp)
+              {
+                  if (useWarp == warp) return;
+                  if (State() != 0) { MessageBox.Show(T("Disconnect first"), "Hiwa VPN"); return; }
+                  warp = useWarp;
+                  warpNote = "";
+                  File.WriteAllText(EngineFile, warp ? "warp" : "openvpn");
+                  Invalidate();
+              }
+
+              void ProtocolMenu()
+              {
+                  var list = new ContextMenuStrip();
+                  for (int n = 0; n < WarpNames.Length; n++)
+                  {
+                      int chosen = n;
+                      list.Items.Add(new ToolStripMenuItem(WarpNames[n], null, (s, e) =>
+                      {
+                          warpProtocol = chosen;
+                          File.WriteAllText(ProtocolFile, chosen.ToString());
+                          Invalidate();
+                      }) { Checked = n == warpProtocol, Enabled = warpState == 0 });
+                  }
+                  list.Items.Add(new ToolStripSeparator());
+                  list.Items.Add("Copy log", null, (s, e) => { string text; lock (warpLog) text = warpLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
+                  list.Show(this, new Point((int)(40 * zoom), (int)(674 * zoom)), ToolStripDropDownDirection.AboveRight);
+              }
+
+              void Log(string line)
+              {
+                  if (line == null) return;
+                  line = Regex.Replace(line, "\u001B\\[[0-9;]*m", "");
+                  lock (warpLog)
+                  {
+                      warpLog.AppendLine(line);
+                      if (warpLog.Length > 40000) warpLog.Remove(0, warpLog.Length - 30000);
+                  }
+                  if (line.Contains("socks5 server listening")) warpListening = true;
+                  if (line.Contains("no usable")) warpNoGateway = true;
+              }
+
+              static string ExtractEngine()
+              {
+                  Directory.CreateDirectory(WarpFolder);
+                  string path = Path.Combine(WarpFolder, "aether.exe");
+                  using (var packed = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("aether.exe"))
+                  {
+                      if (packed == null) throw new Exception("The WARP engine is missing from this build");
+                      if (!File.Exists(path) || new FileInfo(path).Length != packed.Length)
+                          using (var target = File.Create(path)) packed.CopyTo(target);
+                  }
+                  return path;
+              }
+
+              void KillEngine()
+              {
+                  var process = warpEngine;
+                  warpEngine = null;
+                  try { if (process != null && !process.HasExited) { process.Kill(); process.WaitForExit(3000); } }
+                  catch (Exception) { }
+              }
+
+              void StopWarp(string note)
+              {
+                  warpRun++;
+                  KillEngine();
+                  RestoreProxy();
+                  warpState = 0;
+                  warpNote = note;
+                  exitCountry = exitCity = exitIp = "";
+                  status.Text = "Not connected";
+                  Invalidate();
+              }
+
+              async void StartWarp()
+              {
+                  if (!File.Exists(TermsFile))
+                  {
+                      var answer = MessageBox.Show("This unofficial client registers a WARP account for you. By choosing Yes you accept Cloudflare's terms and privacy policy.\n\nhttps://www.cloudflare.com/application/terms/",
+                          "Cloudflare WARP", MessageBoxButtons.YesNo);
+                      if (answer != DialogResult.Yes) return;
+                      File.WriteAllText(TermsFile, "1");
+                  }
+                  int run = ++warpRun;
+                  warpState = 1;
+                  warpNote = "";
+                  shown = 0;
+                  lock (warpLog) warpLog.Length = 0;
+                  var order = warpProtocol == 0 ? Enumerable.Range(0, Attempts.Length).ToList() : new List<int> { warpProtocol - 1 };
+                  try
+                  {
+                      string engine = await Task.Run(() => ExtractEngine());
+                      foreach (int index in order)
+                      {
+                          if (run != warpRun) return;
+                          var attempt = Attempts[index];
+                          warpNote = attempt[0];
+                          Log("=== " + attempt[0] + " ===");
+                          warpListening = warpNoGateway = false;
+                          shown = 0;
+                          var process = new Process();
+                          process.StartInfo = new ProcessStartInfo(engine, WithOptions(attempt[2]) + " --bind 127.0.0.1:1819 --http-proxy " + OurProxy)
+                              { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = WarpFolder };
+                          process.OutputDataReceived += (s, e) => Log(e.Data);
+                          process.ErrorDataReceived += (s, e) => Log(e.Data);
+                          process.Start();
+                          process.BeginOutputReadLine();
+                          process.BeginErrorReadLine();
+                          warpEngine = process;
+                          var end = DateTime.Now.AddSeconds(int.Parse(attempt[1]));
+                          bool ok = false;
+                          while (run == warpRun && DateTime.Now < end && !process.HasExited && !(warpNoGateway && index != order.Last()))
+                          {
+                              target = Math.Min(92, shown + 2);
+                              if (warpListening && await Task.Run(() => Works())) { ok = true; break; }
+                              await Task.Delay(1000);
+                          }
+                          if (run != warpRun) return;
+                          if (!ok) { KillEngine(); continue; }
+                          SetProxy();
+                          warpState = 2;
+                          since = DateTime.Now;
+                          mapCode = "";
+                          serverName = "WARP";
+                          status.Text = "Connected";
+                          Invalidate();
+                          FindExit(run);
+                          while (run == warpRun && !process.HasExited) await Task.Delay(2000);
+                          if (run == warpRun) StopWarp("The engine stopped");
+                          return;
+                      }
+                      if (run == warpRun)
+                      {
+                          StopWarp("No route found. Copy the log from the protocol menu.");
+                          MessageBox.Show(warpNote, "Hiwa VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                      }
+                  }
+                  catch (Exception ex)
+                  {
+                      if (run == warpRun) { StopWarp("Error"); MessageBox.Show(ex.Message, "Hiwa VPN"); }
+                  }
+              }
+
+              async void FindExit(int run)
+              {
+                  try
+                  {
+                      string json = await Task.Run(() =>
+                      {
+                          using (var web = new WebClient { Encoding = Encoding.UTF8, Proxy = new WebProxy("127.0.0.1", 1820) })
+                              return web.DownloadString("https://ipwho.is/");
+                      });
+                      if (run != warpRun) return;
+                      Func<string, string> get = k => Regex.Match(json, "\"" + k + "\":\\s*\"([^\"]*)\"").Groups[1].Value;
+                      float lat, lon;
+                      exitCountry = get("country"); exitCity = get("city"); exitIp = get("ip"); mapCode = get("country_code");
+                      if (Number(json, "latitude", out lat) && Number(json, "longitude", out lon)) { destX = (lon + 180) * 10; destY = (85 - lat) * 10; }
+                      Invalidate();
+                  }
+                  catch (Exception) { }
+              }
+
+              // ---- settings window: one tab for each engine, shared options below ----
+              static readonly string OptionsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.options.txt"),
+                  RecentFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.recent.txt");
+
+              static Dictionary<string, string> Options()
+              {
+                  var all = new Dictionary<string, string>();
+                  if (File.Exists(OptionsFile))
+                      foreach (var line in File.ReadAllLines(OptionsFile))
+                      {
+                          int at = line.IndexOf('=');
+                          if (at > 0) all[line.Substring(0, at)] = line.Substring(at + 1);
+                      }
+                  return all;
+              }
+
+              static string Option(string key, string fallback)
+              {
+                  string value;
+                  return Options().TryGetValue(key, out value) && value.Length > 0 ? value : fallback;
+              }
+
+              static void SetOption(string key, string value)
+              {
+                  var all = Options();
+                  all[key] = value;
+                  File.WriteAllLines(OptionsFile, all.Select(p => p.Key + "=" + p.Value).ToArray());
+              }
+
+              // The person's choices replace the ones the automatic attempt would use.
+              static string WithOptions(string line)
+              {
+                  string scan = Option("scan", ""), noize = Option("noize", ""), peer = Option("peer", "");
+                  if (scan.Length > 0) line = Regex.Replace(line, @"--scan \S+", "") + " --scan " + scan;
+                  if (noize.Length > 0) line = Regex.Replace(line, @"--noize \S+", "") + " --noize " + noize;
+                  line = Regex.Replace(line, @"--dns \S+", "") + " --dns " + Option("dns", "1.1.1.1,1.0.0.1");
+                  if (Option("fragment", "").Length > 0 && !line.Contains("--fragment")) line += " --fragment";
+                  if (peer.Length > 0)
+                      line = line.Replace("--wiw-scan", "") + (line.Contains("--gool-classic") ? " --wg-peer " : " --peer ") + peer;
+                  return line + " " + Option("ip", "-4");
+              }
+
+              void Remember(string country)
+              {
+                  var list = File.Exists(RecentFile) ? File.ReadAllLines(RecentFile).ToList() : new List<string>();
+                  list.Remove(country);
+                  list.Insert(0, country);
+                  File.WriteAllLines(RecentFile, list.Take(5).ToArray());
+              }
+
+              void Settings() { Settings(warp); }
+
+              void Settings(bool warpTab)
+              {
+                  var sheet = new Form
+                  {
+                      Text = T("Settings"), BackColor = Color.FromArgb(16, 21, 31), ForeColor = Color.White, Icon = Icon,
+                      ClientSize = new Size(360, Math.Min(600, Screen.PrimaryScreen.WorkingArea.Height - 80)), FormBorderStyle = FormBorderStyle.FixedDialog,
+                      StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
+                      RightToLeft = lang > 0 ? RightToLeft.Yes : RightToLeft.No, Font = new Font("Segoe UI", 10)
+                  };
+                  var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12, 4, 12, 12) };
+                  var tabs = new Panel { Dock = DockStyle.Top, Height = 56 };
+                  var open = new Button(); var second = new Button();
+                  foreach (var pair in new[] { new { b = open, x = 14, t = "OpenVPN" }, new { b = second, x = 180, t = "WARP" } })
+                  {
+                      pair.b.Text = pair.t; pair.b.SetBounds(pair.x, 10, 166, 38);
+                      pair.b.FlatStyle = FlatStyle.Flat; pair.b.FlatAppearance.BorderSize = 0;
+                      tabs.Controls.Add(pair.b);
+                  }
+                  Action<bool> fill = null;
+                  Action<string, string, Action> row = (name, value, action) =>
+                  {
+                      var b = new Button
+                      {
+                          Text = value.Length > 0 ? T(name) + "    —    " + value : T(name), Width = 316, Height = 42, FlatStyle = FlatStyle.Flat,
+                          BackColor = Color.FromArgb(27, 34, 50), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft,
+                          Margin = new Padding(0, 6, 0, 0), RightToLeft = sheet.RightToLeft
+                      };
+                      b.FlatAppearance.BorderSize = 0;
+                      b.Click += (s, e) => action();
+                      body.Controls.Add(b);
+                  };
+                  Action<string> heading = name => body.Controls.Add(new Label { Text = T(name), ForeColor = Green, Width = 316, Height = 30, TextAlign = ContentAlignment.BottomLeft });
+                  Action<string[], Action<int>, int> pick = (names, chosen, current) =>
+                  {
+                      var list = new ContextMenuStrip { RightToLeft = sheet.RightToLeft };
+                      for (int n = 0; n < names.Length; n++)
+                      {
+                          int index = n;
+                          list.Items.Add(new ToolStripMenuItem(names[n], null, (s, e) => chosen(index)) { Checked = n == current });
+                      }
+                      list.Show(Cursor.Position);
+                  };
+                  Action<string, string, string[], string[]> choice = (name, key, values, names) =>
+                  {
+                      int at = Math.Max(0, Array.IndexOf(values, Option(key, values[0])));
+                      row(name, names[at], () => pick(names, i => { SetOption(key, values[i]); fill(true); }, at));
+                  };
+                  fill = warpSide =>
+                  {
+                      open.BackColor = warpSide ? Color.FromArgb(27, 34, 50) : Green; open.ForeColor = warpSide ? Grey : Color.Black;
+                      second.BackColor = warpSide ? Green : Color.FromArgb(27, 34, 50); second.ForeColor = warpSide ? Color.Black : Grey;
+                      body.SuspendLayout();
+                      body.Controls.Clear();
+                      if (warpSide)
+                      {
+                          heading("Connection");
+                          row("WARP protocol", WarpNames[warpProtocol], () => pick(WarpNames, i => { warpProtocol = i; File.WriteAllText(ProtocolFile, i.ToString()); fill(true); }, warpProtocol));
+                          choice("Scan mode", "scan", new[] { "", "turbo", "balanced", "thorough", "verified", "ironclad" }, new[] { "Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad" });
+                          choice("Obfuscation", "noize", new[] { "", "off", "light", "firewall", "balanced", "gfw", "aggressive" }, new[] { "Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive" });
+                          heading("Network");
+                          choice("IP version", "ip", new[] { "-4", "-6", "--dual" }, new[] { "IPv4", "IPv6", "IPv4 + IPv6" });
+                          choice("DNS", "dns", new[] { "1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112" }, new[] { "Cloudflare", "Google", "Quad9" });
+                          choice("TLS fragment", "fragment", new[] { "", "on" }, new[] { "Auto", "On" });
+                          row("Server", Option("peer", T("Automatic")), () =>
+                          {
+                              var ask = new Form { Text = "IP:port", ClientSize = new Size(280, 90), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
+                              var box = new TextBox { Left = 12, Top = 14, Width = 256, Text = Option("peer", "") };
+                              var ok = new Button { Text = "OK", Left = 188, Top = 50, Width = 80, DialogResult = DialogResult.OK };
+                              ask.Controls.Add(box); ask.Controls.Add(ok); ask.AcceptButton = ok;
+                              if (ask.ShowDialog(sheet) != DialogResult.OK) return;
+                              string value = box.Text.Trim();
+                              if (value.Length == 0 || Regex.IsMatch(value, @"^([0-9.]+|\[[0-9a-fA-F:]+\]):[0-9]{1,5}$")) { SetOption("peer", value); fill(true); }
+                              else MessageBox.Show("IP:port", "Hiwa VPN");
+                          });
+                          heading("Account and log");
+                          row("New WARP account", "", () =>
+                          {
+                              if (warpState != 0) { MessageBox.Show(T("Disconnect first"), "Hiwa VPN"); return; }
+                              if (MessageBox.Show("Delete the saved WARP account?", "Hiwa VPN", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                              if (Directory.Exists(WarpFolder))
+                                  foreach (var file in Directory.GetFiles(WarpFolder, "aether*.toml*")) File.Delete(file);
+                          });
+                          row("Copy log", "", () => { string text; lock (warpLog) text = warpLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
+                      }
+                      else
+                      {
+                          heading("Servers");
+                          row("Favorites", "", () =>
+                          {
+                              var found = servers.Where(p => Favorites().Contains(p[1])).ToList();
+                              if (found.Count == 0) { MessageBox.Show(T("Right-click a server in the country list to add it."), "Hiwa VPN"); return; }
+                              pick(found.Select(p => p[5] + "  " + p[1]).ToArray(), i => { sheet.Close(); ConnectTo(new List<string[]> { found[i] }); }, -1);
+                          });
+                          row("Recent", "", () =>
+                          {
+                              var names = (File.Exists(RecentFile) ? File.ReadAllLines(RecentFile) : new string[0]).Where(n => servers.Any(p => p[5] == n)).ToArray();
+                              if (names.Length == 0) { MessageBox.Show("-", "Hiwa VPN"); return; }
+                              pick(names, i => { sheet.Close(); ConnectTo(servers.Where(p => p[5] == names[i]).ToList()); }, -1);
+                          });
+                          row("Update", "", async () => await LoadServers());
+                          bool auto = File.Exists(AutoFile);
+                          row("Auto connect", T(auto ? "On" : "Off"), () => { if (auto) File.Delete(AutoFile); else File.WriteAllText(AutoFile, "1"); fill(false); });
+                      }
+                      heading("General");
+                      string[] languages = { "English", "فارسی", "کوردی" };
+                      row("Language", languages[lang], () => pick(languages, i =>
+                      {
+                          lang = i; File.WriteAllText(LangFile, i.ToString()); Invalidate();
+                          sheet.Close(); Settings(warpSide);
+                      }, lang));
+                      row("Statistics", "", () => MessageBox.Show(string.Format("{0}: {1}\n{2}: {3:0.0} MB", T("Time connected"),
+                          State() == 2 ? (DateTime.Now - since).ToString(@"hh\:mm\:ss") : "00:00:00", T("Total used"), used), "Hiwa VPN"));
+                      body.ResumeLayout();
+                  };
+                  open.Click += (s, e) => fill(false);
+                  second.Click += (s, e) => fill(true);
+                  sheet.Controls.Add(body);
+                  sheet.Controls.Add(tabs);
+                  fill(warpTab);
+                  sheet.ShowDialog(this);
+              }
+
+              void ConnectTo(List<string[]> list)
+              {
+                  if (State() != 0) { MessageBox.Show(T("Disconnect first"), "Hiwa VPN"); return; }
+                  ChooseEngine(false);
+                  tree.SelectedNode = null;
+                  chosen = list;
+                  Start();
               }
 
               // align: 0 centre, -1 left, 1 right
@@ -410,7 +848,12 @@ jobs:
                   Color accent = on ? Green : busy ? Amber : Slate;
                   Glow(g, new RectangleF(-40, -90, 440, 500), accent, on ? 85 : busy ? 70 : 50);
 
-                  Write(g, "Hiwa VPN", 180, 40, 19, Color.White, true);
+                  Write(g, "Hiwa VPN", 190, 40, 18, Color.White, true);
+                  Panel(g, new RectangleF(14, 25, 116, 30), Color.FromArgb(24, Color.White), Color.FromArgb(10, Color.White));
+                  using (var path = Round(new RectangleF(warp ? 72 : 16, 27, 56, 26), 12))
+                  using (var fill = new SolidBrush(Green)) g.FillPath(fill, path);
+                  Write(g, "OpenVPN", 44, 40, 11, warp ? Grey : Color.Black, true);
+                  Write(g, "WARP", 100, 40, 11, warp ? Color.Black : Grey, true);
                   Panel(g, new RectangleF(308, 22, 36, 36), Color.FromArgb(24, Color.White), Color.FromArgb(10, Color.White));
                   using (var pen = new Pen(Color.FromArgb(230, 235, 244), 2))
                   {
@@ -443,7 +886,8 @@ jobs:
                   string message = status.Text.Split(new[] { '\n' })[0];
                   Write(g, T(on ? "Connected" : busy ? "Connecting" : "Not connected"), 180, 262, 24, state == 0 ? Color.White : accent, true);
                   Write(g, on ? (DateTime.Now - since).ToString(@"hh\:mm\:ss")
-                      : busy ? T("Testing the fastest server")
+                      : busy ? (warp ? warpNote : T("Testing the fastest server"))
+                      : warp ? (warpNote.Length > 0 ? warpNote : T("Tap the button to connect"))
                       : message == "Not connected" || message.Length == 0 ? T("Tap the button to connect") : T(message), 180, 290, 13, Grey);
 
                   foreach (var dot in dots)
@@ -494,10 +938,10 @@ jobs:
 
                   Panel(g, new RectangleF(16, 674, 328, 76), Color.FromArgb(35, 43, 61), Color.FromArgb(26, 33, 48));
                   var picked = tree.SelectedNode == null ? null : tree.SelectedNode.Tag as List<string[]>;
-                  if (picked == null) Bolt(g, 52, 712);
+                  if (warp || picked == null) Bolt(g, 52, 712);
                   else if (!Flag(g, picked[0][6], 32, 692, 40)) Disc(g, 52, 712, 20, Color.FromArgb(16, Color.White));
-                  Write(g, picked == null ? T("Smart Location") : picked[0][5], 84, 702, 15, Color.White, true, -1);
-                  Write(g, T("Change location"), 84, 722, 11, Grey, false, -1);
+                  Write(g, warp ? WarpNames[warpProtocol] : picked == null ? T("Smart Location") : picked[0][5], 84, 702, 15, Color.White, true, -1);
+                  Write(g, warp ? T("WARP protocol") : T("Change location"), 84, 722, 11, Grey, false, -1);
                   using (var pen = new Pen(Color.FromArgb(195, 203, 218), 2))
                       g.DrawLines(pen, new[] { new PointF(318, 705), new PointF(325, 712), new PointF(318, 719) });
               }
@@ -507,6 +951,7 @@ jobs:
 
               void Toggle()
               {
+                  if (warp) { if (warpState == 0) StartWarp(); else StopWarp(""); return; }
                   if (!power.Enabled) return;
                   if (vpn == null) Start(); else Stop("Not connected");
               }
@@ -655,6 +1100,7 @@ jobs:
               static readonly string LastFile = Path.Combine(
                   Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.last.txt");
               int generation;
+              List<string[]> chosen;
               string wanted;
               readonly Dictionary<string, long> alive = new Dictionary<string, long>();
               readonly NotifyIcon tray = new NotifyIcon();
@@ -665,6 +1111,32 @@ jobs:
               static readonly string FavFile = Path.Combine(Data, "HiwaVPN.fav.txt"), LangFile = Path.Combine(Data, "HiwaVPN.lang.txt"),
                   AutoFile = Path.Combine(Data, "HiwaVPN.auto");
               static readonly string[][] Words = {
+                  new[] {"Settings", "تنظیمات", "ڕێکخستنەکان"},
+                  new[] {"Connection", "اتصال", "پەیوەندی"},
+                  new[] {"Network", "شبکه", "تۆڕ"},
+                  new[] {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
+                  new[] {"Servers", "سرورها", "سێرڤەرەکان"},
+                  new[] {"General", "عمومی", "گشتی"},
+                  new[] {"Scan mode", "حالت اسکن", "جۆری سکان"},
+                  new[] {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},
+                  new[] {"IP version", "نسخه IP", "وەشانی IP"},
+                  new[] {"TLS fragment", "تکه‌تکه کردن TLS", "پارچەکردنی TLS"},
+                  new[] {"Server", "سرور", "سێرڤەر"},
+                  new[] {"Automatic", "خودکار", "خۆکار"},
+                  new[] {"New WARP account", "حساب WARP جدید", "هەژماری نوێی WARP"},
+                  new[] {"Copy log", "کپی گزارش", "کۆپیکردنی لۆگ"},
+                  new[] {"Favorites", "علاقه‌مندی‌ها", "دڵخوازەکان"},
+                  new[] {"Recent", "اخیر", "دواییانە"},
+                  new[] {"Update", "به‌روزرسانی", "نوێکردنەوە"},
+                  new[] {"Auto connect", "اتصال خودکار", "پەیوەستبوونی خۆکار"},
+                  new[] {"On", "روشن", "کارا"},
+                  new[] {"Off", "خاموش", "ناکارا"},
+                  new[] {"Language", "زبان", "زمان"},
+                  new[] {"Statistics", "آمار", "ئامار"},
+                  new[] {"Time connected", "مدت اتصال", "ماوەی پەیوەستبوون"},
+                  new[] {"Right-click a server in the country list to add it.", "برای افزودن، در فهرست کشورها روی سرور راست‌کلیک کنید.", "بۆ زیادکردن لە لیستی وڵاتان کرتەی ڕاست لەسەر سێرڤەرەکە بکە."},
+                  new[] {"Disconnect first", "اول قطع کنید", "سەرەتا پەیوەندی بپچڕێنە"},
+                  new[] {"WARP protocol", "پروتکل WARP", "پرۆتۆکۆڵی WARP"},
                   new[] {"Connecting", "در حال اتصال", "پەیوەست دەبێت"},
                   new[] {"Change location", "تغییر مکان", "گۆڕینی شوێن"},
                   new[] {"Your location", "مکان شما", "شوێنی تۆ"},
@@ -722,7 +1194,8 @@ jobs:
           async void Start()
               {
                   if (FindOpenVpn() == null && !await InstallOpenVpn()) return;
-                  var picked = tree.SelectedNode == null ? null : tree.SelectedNode.Tag as List<string[]>;
+                  var picked = chosen ?? (tree.SelectedNode == null ? null : tree.SelectedNode.Tag as List<string[]>);
+                  chosen = null;
                   var mine = picked ?? new List<string[]>();
                   var test = mine.Concat(servers.Where(p => !mine.Contains(p)).Take(60)).ToList();
                   if (test.Count == 0) { status.Text = "No servers yet. Click Refresh"; return; }
@@ -876,6 +1349,7 @@ jobs:
                   if (vpn != process) return;
                   timeout.Stop();
                   next = 0;
+                  Remember(p[5]);
                   since = DateTime.Now;
                   mapCode = p[6];
                   serverName = p[5]; exitIp = p[1]; exitCountry = exitCity = ""; destX = destY = 0;
@@ -925,10 +1399,10 @@ jobs:
           }
           EOF
           R=$(for f in flags/*.png; do printf -- '-resource:%s,%s ' $f $(basename $f); done)
-          mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi $R HiwaVPN.cs
+          mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi -resource:aether.exe,aether.exe $R HiwaVPN.cs
       - name: Publish
         run: |
-          gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2)." --latest=false || true
+          gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2) and Aether v2.5.0 (AGPL-3.0, github.com/CluvexStudio/Aether)." --latest=false || true
           gh release upload windows HiwaVPN.exe --repo $GITHUB_REPOSITORY --clobber
         env:
           GH_TOKEN: ${{ github.token }}
