@@ -239,7 +239,7 @@ jobs:
               // name, seconds, engine options
               static final String COMMON = " --validate-secs 10 --reconnect-secs 2 --keepalive 5 --dns 1.1.1.1,1.0.0.1 --quick-reconnect";
               static final String[][] ATTEMPTS = {
-                  {"WARP-in-WARP", "200", "--gool-classic --wiw-scan --scan balanced --noize balanced" + COMMON},
+                  {"Gool", "200", "--gool-classic --wiw-scan --scan balanced --noize balanced" + COMMON},
                   {"WireGuard", "150", "--wg --scan balanced --noize balanced" + COMMON},
                   {"MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced"},
                   {"MASQUE HTTP/3", "60", "--masque --scan turbo --noize off"},
@@ -808,7 +808,7 @@ jobs:
               void pickValue(String title, String key, String[] values, String[] names, boolean protocol) {
                   SharedPreferences w = getSharedPreferences("warp", MODE_PRIVATE);
                   int at = protocol ? w.getInt("protocol", 0) : Math.max(0, Arrays.asList(values).indexOf(w.getString(key, values[0])));
-                  dialog(title).setSingleChoiceItems(names, at, (d, i) -> {
+                  dialog(title).setSingleChoiceItems(protocol ? protocols() : names, at, (d, i) -> {
                       if (protocol) w.edit().putInt("protocol", i).remove("last_ok").apply();
                       else w.edit().putString(key, values[i]).remove("last_ok").apply();
                       d.dismiss();
@@ -1258,7 +1258,15 @@ jobs:
               }
 
               // ---- second engine: WARP ----
-              final String[] warpModes = {"Auto", "WARP-in-WARP", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3"};
+              final String[] warpModes = {"Auto", "Gool", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3"};
+          final String[] warpNotes = {"Tries each protocol until one works", "WARP inside WARP, slower but harder to block",
+              "Classic WARP tunnel, lowest overhead", "TCP, for networks that block UDP", "QUIC, best on healthy networks"};
+
+          CharSequence[] protocols() {
+              CharSequence[] list = new CharSequence[warpModes.length];
+              for (int i = 0; i < list.length; i++) list[i] = two(warpModes[i], tr(warpNotes[i]));
+              return list;
+          }
               TextView tabOpen, tabWarp;
               int warpShown = -1;
               long warpBytes, warpSince;
@@ -1299,7 +1307,7 @@ jobs:
 
               void chooseProtocol() {
                   if (WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }
-                  dialog("WARP protocol").setItems(warpModes, (d, i) -> {
+                  dialog("WARP protocol").setItems(protocols(), (d, i) -> {
                       getSharedPreferences("warp", MODE_PRIVATE).edit().putInt("protocol", i).remove("last_ok").apply();
                       cards();
                   }).setNeutralButton(tr("Copy log"), (d, i) -> {
@@ -1420,6 +1428,11 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Tries each protocol until one works", "همه را امتحان می‌کند تا یکی وصل شود", "هەموویان تاقی دەکاتەوە تا یەکێکیان پەیوەست بێت"},
+                  {"WARP inside WARP, slower but harder to block", "WARP داخل WARP؛ کندتر ولی مسدود کردنش سخت‌تر", "WARP لەناو WARP؛ خاوترە بەڵام بلۆککردنی قورسترە"},
+                  {"Classic WARP tunnel, lowest overhead", "تونل کلاسیک WARP؛ سبک‌ترین", "تونێلی کلاسیکی WARP؛ سووکترین"},
+                  {"TCP, for networks that block UDP", "روی TCP؛ برای شبکه‌هایی که UDP را می‌بندند", "لەسەر TCP؛ بۆ ئەو تۆڕانەی UDP دادەخەن"},
+                  {"QUIC, best on healthy networks", "روی QUIC؛ مناسب شبکه‌های سالم", "لەسەر QUIC؛ بۆ تۆڕی باش"},
                   {"Connection", "اتصال", "پەیوەندی"},
                   {"Network", "شبکه", "تۆڕ"},
                   {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
