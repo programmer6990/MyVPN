@@ -221,7 +221,12 @@ jobs:
 
               public int onStartCommand(Intent intent, int flags, int id) {
                   if (intent != null && "stop".equals(intent.getAction())) { stop(""); return START_NOT_STICKY; }
-                  if (state != 0) return START_STICKY;
+                  if (state != 0) return START_NOT_STICKY;
+                  // Only the app starts it, or Always-on if the person switched that on.
+                  boolean fromApp = intent != null && intent.getAction() == null;
+                  boolean alwaysOn = android.os.Build.VERSION.SDK_INT >= 29 && isAlwaysOn()
+                      && getSharedPreferences("hiwa", MODE_PRIVATE).getBoolean("warp", false);
+                  if (!fromApp && !alwaysOn) { stopSelf(); return START_NOT_STICKY; }
                   NotificationChannel channel = new NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW);
                   getSystemService(NotificationManager.class).createNotificationChannel(channel);
                   startForeground(1, new Notification.Builder(this, "vpn").setContentTitle("Hiwa VPN - WARP")
@@ -233,7 +238,7 @@ jobs:
                   log.setLength(0);
                   worker = new Thread(this::run);
                   worker.start();
-                  return START_STICKY;
+                  return START_NOT_STICKY;
               }
 
               // name, seconds, engine options
@@ -463,7 +468,11 @@ jobs:
               final VpnStatus.StateListener listener = new VpnStatus.StateListener() {
                   public void updateState(String state, String log, int res, ConnectionStatus level, Intent intent) {
                       runOnUiThread(() -> {
-                          if (warpMode()) return;
+                          if (warpMode()) {
+                              if (!state.equals("CONNECTED") || WarpService.state != 0) return;
+                              prefs.edit().putBoolean("warp", false).apply();
+                              paintTabs();
+                          }
                           if (state.equals("WAIT") || state.equals("RESOLVE") || state.equals("TCP_CONNECT")) target = Math.max(target, 45);
                       if (state.equals("AUTH")) target = Math.max(target, 60);
                       if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
@@ -526,7 +535,7 @@ jobs:
                           TextView row = (TextView) super.getView(i, old, parent);
                           android.graphics.drawable.Drawable icon = icons.computeIfAbsent(i, n -> found.get(n).loadIcon(pm));
                           icon.setBounds(0, 0, dp(38), dp(38));
-                          row.setCompoundDrawables(icon, null, null, null);
+                          row.setCompoundDrawablesRelative(icon, null, null, null);
                           row.setCompoundDrawablePadding(dp(14));
                           row.setTextColor(Color.WHITE);
                           return row;
@@ -596,8 +605,13 @@ jobs:
                   return g;
               }
 
+              // Persian and Kurdish read from right to left, so the whole layout is mirrored for them.
+              boolean rtl() { return prefs.getInt("lang", 0) > 0; }
+
+              int direction() { return rtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR; }
+
               void icon(TextView t, int id, boolean top) {
-                  t.setCompoundDrawablesWithIntrinsicBounds(top ? 0 : id, top ? id : 0, 0, 0);
+                  t.setCompoundDrawablesRelativeWithIntrinsicBounds(top ? 0 : id, top ? id : 0, 0, 0);
                   t.setCompoundDrawablePadding(dp(top ? 4 : 8));
               }
 
@@ -636,6 +650,7 @@ jobs:
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
+                  box.setLayoutDirection(direction());
                   box.setBackground(panel(26));
                   box.setPadding(0, dp(8), 0, dp(22));
                   text(box, tr("Language"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(4));
@@ -716,6 +731,7 @@ jobs:
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
+                  box.setLayoutDirection(direction());
                   box.setBackground(panel(26));
                   box.setPadding(0, dp(8), 0, dp(22));
                   text(box, tr("Settings"), 20, Color.WHITE).setPadding(0, dp(10), 0, dp(10));
@@ -859,9 +875,15 @@ jobs:
               void setting(LinearLayout box, Dialog sheet, int image, String name, String value, Runnable action) {
                   LinearLayout row = bar(box, 8);
                   TextView words = label(row, tr(name), 16, 1);
-                  words.setGravity(Gravity.START);
+                  words.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                  words.setTextDirection(rtl() ? View.TEXT_DIRECTION_RTL : View.TEXT_DIRECTION_LTR);
                   icon(words, image, false);
-                  label(row, value + "  \u203A", 15, 0).setTextColor(0xFF8B94AB);
+                  TextView detail = label(row, value, 14, 0);
+                  detail.setTextColor(0xFF8B94AB);
+                  detail.setPaddingRelative(dp(8), 0, dp(10), 0);
+                  TextView arrow = label(row, rtl() ? "\u2039" : "\u203A", 20, 0);
+                  arrow.setTextColor(0xFF8B94AB);
+                  arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
                   row.setOnClickListener(v -> { sheet.dismiss(); action.run(); });
               }
 
@@ -906,7 +928,7 @@ jobs:
                   getWindow().setNavigationBarColor(0xFF090C12);
                   FrameLayout screen = new FrameLayout(this);
                   screen.setBackgroundColor(0xFF090C12);
-                  screen.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  screen.setLayoutDirection(direction());
                   aura = new View(this) {
                       protected void onDraw(Canvas c) {
                           Paint p = new Paint();
@@ -974,7 +996,7 @@ jobs:
                   top.addView(exitFlag, new LinearLayout.LayoutParams(dp(40), dp(40)));
                   exitPlace = label(top, "", 16, 1);
                   exitPlace.setGravity(Gravity.START);
-                  exitPlace.setPadding(dp(12), 0, 0, 0);
+                  exitPlace.setPaddingRelative(dp(12), 0, 0, 0);
                   exitAddress = label(top, "", 13, 0);
                   exitAddress.setGravity(Gravity.END);
                   View line = new View(this);
@@ -996,8 +1018,9 @@ jobs:
                   flag = new ImageView(this);
                   place.addView(flag, new LinearLayout.LayoutParams(dp(40), dp(40)));
                   location = label(place, "", 15, 1);
-                  TextView arrow = label(place, "\u203A", 28, 0);
+                  TextView arrow = label(place, rtl() ? "\u2039" : "\u203A", 28, 0);
                   arrow.setTextColor(0xFFC3CBDA);
+                  arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
                   place.setOnClickListener(v -> { if (warpMode()) chooseProtocol(); else pick(); });
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
@@ -1079,7 +1102,7 @@ jobs:
                   show(flag, code, R.drawable.ic_bolt);
                   location.setText(two(selected != null ? selected : tr("Smart Location"), tr("Change location")));
                   location.setGravity(Gravity.START);
-                  location.setPadding(dp(12), 0, 0, 0);
+                  location.setPaddingRelative(dp(12), 0, 0, 0);
                   boolean on = state == 2;
                   show(exitFlag, on ? mapCode : "", R.drawable.ic_globe);
                   exitPlace.setText(on ? two(exitCountry.isEmpty() ? server : exitCountry, exitCity)
@@ -1557,7 +1580,7 @@ jobs:
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setBackgroundColor(Color.BLACK);
-                  root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                  root.setLayoutDirection(direction());
 
                   TextView title = new TextView(this);
                   title.setText("\u2190   VPN Locations");
@@ -2083,6 +2106,21 @@ jobs:
           open(p,'w').write(s)
           EOF
           python3 patch.py
+          cat > guard.py <<'EOF'
+          p='ics/main/src/main/java/de/blinkt/openvpn/core/OpenVPNService.java'
+          s=open(p).read()
+          anchor='        VpnStatus.logInfo(R.string.building_configuration);\n'
+          assert s.count(anchor)==1
+          guard=("        // Started by Android itself (restart or network), not by the person: stay off,\n"
+                 "        // unless Always-on is switched on in the system settings.\n"
+                 "        if ((intent == null || !intent.hasExtra(EXTRA_PROFILEUUID))\n"
+                 "                && !(Build.VERSION.SDK_INT >= 29 && isAlwaysOn())) {\n"
+                 "            stopSelf(startId);\n"
+                 "            return START_NOT_STICKY;\n"
+                 "        }\n\n")
+          open(p,'w').write(s.replace(anchor,guard+anchor))
+          EOF
+          python3 guard.py
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Add the WARP engine
