@@ -93,7 +93,7 @@ jobs:
               readonly TreeView tree = new TreeView();
               readonly Label status = new Label();
               readonly Button power = new Button(), refresh = new Button();
-              readonly Timer timeout = new Timer { Interval = 13000 };
+              readonly Timer timeout = new Timer { Interval = 20000 };
               List<string[]> servers = new List<string[]>(), queue = new List<string[]>();
               Process vpn;
               EventWaitHandle stopSignal;
@@ -881,6 +881,7 @@ jobs:
                           else Pick("Recent", names, -1, i => { Show(0); ConnectTo(servers.Where(p => p[5] == names[i]).ToList()); });
                       });
                       y = Item(g, y, "refresh", "Update", "", async () => { Show(0); await LoadServers(); });
+                      y = Item(g, y, "chart", "Copy log", "", () => { string text; lock (openLog) text = openLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
                       bool auto = File.Exists(AutoFile);
                       y = Item(g, y, "bolt", "Auto connect", T(auto ? "On" : "Off"), () => { if (auto) File.Delete(AutoFile); else File.WriteAllText(AutoFile, "1"); });
                   }
@@ -1098,6 +1099,7 @@ jobs:
               {
                   if (warp) { if (warpState == 0) StartWarp(); else StopWarp(""); return; }
                   if (!power.Enabled) return;
+                  round = 0; tapTried = false; generation++;
                   if (vpn == null) Start(); else Stop("Not connected");
               }
 
@@ -1245,6 +1247,69 @@ jobs:
               static readonly string LastFile = Path.Combine(
                   Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.last.txt");
               int generation;
+              int round;
+              bool tapTried;
+              readonly StringBuilder openLog = new StringBuilder();
+
+              void OpenLog(string line)
+              {
+                  lock (openLog)
+                  {
+                      openLog.AppendLine(line);
+                      if (openLog.Length > 40000) openLog.Remove(0, openLog.Length - 30000);
+                  }
+              }
+
+              string LastLines(int count)
+              {
+                  lock (openLog)
+                  {
+                      var lines = openLog.ToString().Split(new[] { '\n' }).Where(l => l.Trim().Length > 0).ToArray();
+                      return string.Join("\n", lines.Skip(Math.Max(0, lines.Length - count)).ToArray());
+                  }
+              }
+
+              // Problems of this computer, not of one server: trying other servers cannot help.
+              async void LocalProblem(Process process, string line)
+              {
+                  if (vpn != process) return;
+                  string tapctl = Path.Combine(Path.GetDirectoryName(FindOpenVpn()), "tapctl.exe");
+                  if (line.Contains("adapters on this system") && !tapTried && File.Exists(tapctl))
+                  {
+                      tapTried = true;
+                      Stop("Creating the network adapter...");
+                      power.Enabled = false;
+                      await Task.Run(() => Process.Start(new ProcessStartInfo(tapctl, "create --hwid root\\tap0901")
+                          { UseShellExecute = false, CreateNoWindow = true }).WaitForExit(60000));
+                      power.Enabled = true;
+                      next = Math.Max(0, next - 1);
+                      TryNext();
+                      return;
+                  }
+                  Stop("Connection failed");
+                  MessageBox.Show("OpenVPN reported a problem on this computer:\n\n" + line, "Hiwa VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+              }
+
+              // Every server failed: fetch a fresh list once and go round again.
+              async void RefreshAndRetry()
+              {
+                  if (round == 0)
+                  {
+                      round = 1;
+                      int ticket = generation;
+                      power.Enabled = false;
+                      status.Text = "Updating servers...";
+                      await LoadServers();
+                      alive.Clear();
+                      power.Enabled = true;
+                      if (ticket == generation) Start();
+                      return;
+                  }
+                  status.Text = "Connection failed";
+                  var answer = MessageBox.Show("No server responded, even after updating the list.\n\n" + LastLines(6) + "\n\nTry again?",
+                      "Hiwa VPN", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning);
+                  if (answer == DialogResult.Retry) { round = 0; Start(); }
+              }
               string wanted;
               readonly Dictionary<string, long> alive = new Dictionary<string, long>();
               readonly NotifyIcon tray = new NotifyIcon();
@@ -1368,8 +1433,7 @@ jobs:
                   }
                   power.Enabled = true;
                   if (ticket != generation) return;
-                  queue = good.Concat(spare).ToList();
-                  if (queue.Count == 0) queue = test;
+                  queue = good.Concat(spare).Concat(mine.Where(p => !good.Contains(p))).Concat(servers.Where(p => !good.Contains(p) && !spare.Contains(p) && !mine.Contains(p))).ToList();
                   wanted = mine.Count > 0 ? mine[0][5] : null;
                   string last = File.Exists(LastFile) ? File.ReadAllText(LastFile) : "";
                   var before = mine.Count == 0 ? queue.FirstOrDefault(p => p[1] == last) : null;
@@ -1443,12 +1507,7 @@ jobs:
               void TryNext()
               {
                   Stop("Connecting...");
-                  if (next >= queue.Count || next >= 8)
-                  {
-                      status.Text = "Connection failed";
-                      if (MessageBox.Show("No server responded.", "Hiwa VPN", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry) Start();
-                      return;
-                  }
+                  if (next >= queue.Count) { RefreshAndRetry(); return; }
                   var p = queue[next++];
                   try
                   {
@@ -1458,15 +1517,26 @@ jobs:
                       stopSignal = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
                       var process = new Process();
                       process.StartInfo = new ProcessStartInfo(FindOpenVpn(), "--config \"" + file + "\" --service " + signal + " 0"
-                          + " --data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC --tls-cert-profile insecure --block-outside-dns --connect-timeout 8 --connect-retry-max 1")
-                          { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                          + " --data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC --tls-cert-profile insecure --block-outside-dns --disable-dco --connect-timeout 8 --connect-retry-max 1")
+                          { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                      OpenLog("=== " + p[5] + " " + p[1] + " ===");
+                      process.ErrorDataReceived += (s, e) => { if (e.Data != null) OpenLog(e.Data); };
                       process.OutputDataReceived += (s, e) =>
                       {
                           string log = e.Data ?? "";
+                          if (e.Data != null) OpenLog(log);
+                          if ((log.Contains("Options error") || log.Contains("adapters on this system") || log.Contains("requires elevation")) && !IsDisposed)
+                              BeginInvoke((Action)(() => LocalProblem(process, log)));
                           int stageReached = log.Contains("PUSH: Received") ? 85 : log.Contains("Peer Connection Initiated") ? 70
                               : log.Contains("TLS: Initial packet") ? 55 : log.Contains("link remote") ? 45 : 0;
                           if (stageReached > 0 && !IsDisposed)
-                              BeginInvoke((Action)(() => { if (vpn == process) target = Math.Max(target, stageReached); }));
+                              BeginInvoke((Action)(() =>
+                              {
+                                  if (vpn != process) return;
+                                  target = Math.Max(target, stageReached);
+                                  // the server is answering: give it more time to finish
+                                  if (timeout.Enabled) { timeout.Stop(); timeout.Start(); }
+                              }));
                           if (e.Data != null && e.Data.Contains("Initialization Sequence Completed") && !IsDisposed)
                               BeginInvoke((Action)(() => Connected(process, p)));
                       };
@@ -1474,6 +1544,7 @@ jobs:
                       process.Exited += (s, e) => { if (!IsDisposed) BeginInvoke((Action)(() => { if (vpn == process) TryNext(); })); };
                       process.Start();
                       process.BeginOutputReadLine();
+                      process.BeginErrorReadLine();
                       vpn = process;
                       power.Text = "STOP"; power.BackColor = Color.Orange;
                       status.Text = "Connecting to " + p[5] + "\n" + p[1] + " (server " + next + ")";
@@ -1495,6 +1566,7 @@ jobs:
                   if (vpn != process) return;
                   timeout.Stop();
                   next = 0;
+                  round = 0;
                   Remember(p[5]);
                   since = DateTime.Now;
                   mapCode = p[6];
