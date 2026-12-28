@@ -13,7 +13,7 @@ jobs:
       - name: Build HiwaVPN.exe
         run: |
           set -e
-          sudo apt-get update -qq && sudo apt-get install -y -qq mono-devel mono-mcs libmono-system-windows-forms4.0-cil libmono-system-drawing4.0-cil librsvg2-bin
+          sudo apt-get update -qq && sudo apt-get install -y -qq mono-devel mono-mcs nsis libmono-system-windows-forms4.0-cil libmono-system-drawing4.0-cil librsvg2-bin
           git clone -q https://github.com/hampusborgos/country-flags fl
           git -C fl checkout -q c09927e63705529bbf59ca6684cd9b23225dddad
           mkdir flags
@@ -117,7 +117,10 @@ jobs:
               {
                   Text = "Hiwa VPN"; BackColor = Color.FromArgb(9, 12, 18); DoubleBuffered = true;
                   FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
-                  zoom = Math.Min(1f, (Screen.PrimaryScreen.WorkingArea.Height - 40) / 780f);
+                  float dpi;
+                  using (var screen = Graphics.FromHwnd(IntPtr.Zero)) dpi = screen.DpiX / 96f;
+                  // a compact window, drawn at the real resolution of the screen
+                  zoom = Math.Min(dpi * 0.82f, (Screen.PrimaryScreen.WorkingArea.Height - 60) / 780f);
                   ClientSize = new Size((int)(360 * zoom), (int)(780 * zoom));
                   StartPosition = FormStartPosition.CenterScreen;
                   tree.BackColor = Card; tree.ForeColor = Color.White; tree.BorderStyle = BorderStyle.None;
@@ -639,7 +642,9 @@ jobs:
                   var g = e.Graphics;
                   g.ScaleTransform(zoom, zoom);
                   g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                  g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                  g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                  g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                  g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                   hits.Clear();
                   if (view == 2) { DrawLocations(g); return; }
                   DrawMain(g);
@@ -897,7 +902,7 @@ jobs:
 
               void EditServer()
               {
-                  using (var ask = new Form { Text = "IP:port", ClientSize = new Size(280, 90), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+                  using (var ask = new Form { Text = "IP:port", ClientSize = new Size(280, 90), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi })
                   {
                       var box = new TextBox { Left = 12, Top = 14, Width = 256, Text = Option("peer", "") };
                       var ok = new Button { Text = "OK", Left = 188, Top = 50, Width = 80, DialogResult = DialogResult.OK };
@@ -1194,7 +1199,7 @@ jobs:
               void Fill(string csv)
               {
                   servers = csv.Split('\n').Select(l => l.Trim().Split(','))
-                      .Where(p => p.Length >= 15 && !p[0].StartsWith("#") && !p[0].StartsWith("*"))
+                      .Where(p => p.Length >= 15 && !p[0].StartsWith("#") && !p[0].StartsWith("*") && p[6] != "IR")
                       .GroupBy(p => p[1]).Select(g => g.First()).OrderByDescending(Rank).ToList();
                   BuildTree();
               }
@@ -1580,6 +1585,12 @@ jobs:
                       Func<string, string> get = k => Regex.Match(json, "\"" + k + "\":\\s*\"([^\"]*)\"").Groups[1].Value;
                       if (vpn == process) mapCode = get("country_code");
                       float lat, lon;
+                      if (vpn == process && get("country_code") == "IR")
+                      {
+                          alive[p[1]] = -1;
+                          TryNext();
+                          return;
+                      }
                       if (vpn == process)
                       {
                           exitCountry = get("country"); exitCity = get("city"); exitIp = get("ip");
@@ -1601,9 +1612,13 @@ jobs:
                   power.Text = "CONNECT"; power.BackColor = Teal; status.Text = message;
               }
 
+              [System.Runtime.InteropServices.DllImport("user32.dll")]
+              static extern bool SetProcessDPIAware();
+
               [STAThread]
               static void Main()
               {
+                  try { SetProcessDPIAware(); } catch (Exception) { }
                   if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                   {
                       try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true, Verb = "runas" }); }
@@ -1618,9 +1633,66 @@ jobs:
           EOF
           R=$(for f in flags/*.png; do printf -- '-resource:%s,%s ' $f $(basename $f); done)
           mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi -resource:aether.exe,aether.exe $R HiwaVPN.cs
+          cat > setup.nsi <<'EOF'
+          Unicode true
+          !include "MUI2.nsh"
+          Name "Hiwa VPN"
+          OutFile "HiwaVPN-Setup.exe"
+          InstallDir "$PROGRAMFILES64\Hiwa VPN"
+          RequestExecutionLevel admin
+          SetCompressor /SOLID lzma
+          !define MUI_ICON "hiwa.ico"
+          !define MUI_UNICON "hiwa.ico"
+          !define MUI_FINISHPAGE_RUN "$INSTDIR\HiwaVPN.exe"
+          !insertmacro MUI_PAGE_DIRECTORY
+          !insertmacro MUI_PAGE_INSTFILES
+          !insertmacro MUI_PAGE_FINISH
+          !insertmacro MUI_UNPAGE_CONFIRM
+          !insertmacro MUI_UNPAGE_INSTFILES
+          !insertmacro MUI_LANGUAGE "English"
+          !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HiwaVPN"
+
+          # closing normally first lets the program restore the proxy settings
+          !macro CloseApp
+            nsExec::Exec 'taskkill /IM HiwaVPN.exe'
+            Sleep 2500
+            nsExec::Exec 'taskkill /F /IM HiwaVPN.exe'
+            nsExec::Exec 'taskkill /F /IM aether.exe'
+          !macroend
+
+          Section
+            !insertmacro CloseApp
+            SetShellVarContext all
+            SetOutPath "$INSTDIR"
+            File "HiwaVPN.exe"
+            File "hiwa.ico"
+            WriteUninstaller "$INSTDIR\Uninstall.exe"
+            CreateShortcut "$DESKTOP\Hiwa VPN.lnk" "$INSTDIR\HiwaVPN.exe" "" "$INSTDIR\hiwa.ico"
+            CreateShortcut "$SMPROGRAMS\Hiwa VPN.lnk" "$INSTDIR\HiwaVPN.exe" "" "$INSTDIR\hiwa.ico"
+            SetRegView 64
+            WriteRegStr HKLM "${KEY}" "DisplayName" "Hiwa VPN"
+            WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\hiwa.ico"
+            WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+          SectionEnd
+
+          Section "Uninstall"
+            !insertmacro CloseApp
+            SetShellVarContext all
+            Delete "$INSTDIR\HiwaVPN.exe"
+            Delete "$INSTDIR\hiwa.ico"
+            Delete "$INSTDIR\Uninstall.exe"
+            RMDir "$INSTDIR"
+            Delete "$DESKTOP\Hiwa VPN.lnk"
+            Delete "$SMPROGRAMS\Hiwa VPN.lnk"
+            SetRegView 64
+            DeleteRegKey HKLM "${KEY}"
+          SectionEnd
+          EOF
+          makensis -V2 setup.nsi
       - name: Publish
         run: |
           gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2) and Aether v2.5.0 (AGPL-3.0, github.com/CluvexStudio/Aether)." --latest=false || true
-          gh release upload windows HiwaVPN.exe --repo $GITHUB_REPOSITORY --clobber
+          gh release upload windows HiwaVPN-Setup.exe --repo $GITHUB_REPOSITORY --clobber
+          gh release delete-asset windows HiwaVPN.exe --repo $GITHUB_REPOSITORY --yes || true
         env:
           GH_TOKEN: ${{ github.token }}
