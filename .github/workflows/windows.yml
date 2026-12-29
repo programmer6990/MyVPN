@@ -120,8 +120,8 @@ jobs:
                   float dpi;
                   using (var screen = Graphics.FromHwnd(IntPtr.Zero)) dpi = screen.DpiX / 96f;
                   // a compact window, drawn at the real resolution of the screen
-                  zoom = Math.Min(dpi * 0.82f, (Screen.PrimaryScreen.WorkingArea.Height - 60) / 780f);
-                  ClientSize = new Size((int)(360 * zoom), (int)(780 * zoom));
+                  zoom = Math.Min(dpi * 0.95f, (Screen.PrimaryScreen.WorkingArea.Height - 60) / 500f);
+                  ClientSize = new Size((int)(760 * zoom), (int)(500 * zoom));
                   StartPosition = FormStartPosition.CenterScreen;
                   tree.BackColor = Card; tree.ForeColor = Color.White; tree.BorderStyle = BorderStyle.None;
                   tree.HideSelection = false; tree.Font = new Font("Segoe UI", 11);
@@ -629,7 +629,8 @@ jobs:
                       }
               }
 
-              void Tap(RectangleF area, Action click, Action right = null) { hits.Add(new Hit { Area = area, Click = click, Right = right }); }
+              PointF off;
+              void Tap(RectangleF area, Action click, Action right = null) { area.Offset(off); hits.Add(new Hit { Area = area, Click = click, Right = right }); }
 
               void Pick(string title, string[] names, int at, Action<int> done)
               {
@@ -646,9 +647,16 @@ jobs:
                   g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
                   g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                   hits.Clear();
-                  if (view == 2) { DrawLocations(g); return; }
+                  off = PointF.Empty;
                   DrawMain(g);
-                  if (view == 1) DrawSheet(g);
+                  if (view == 0) return;
+                  // settings and locations open as a drawer at the side
+                  using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, 760, 500);
+                  Tap(new RectangleF(0, 0, 760, 500), () => Show(0));
+                  off = new PointF(400, 0);
+                  g.TranslateTransform(off.X, 0);
+                  Tap(new RectangleF(0, 0, 360, 500), () => { });
+                  if (view == 2) DrawLocations(g); else DrawSheet(g);
               }
 
               void DrawMain(Graphics g)
@@ -657,7 +665,10 @@ jobs:
                   int state = State();
                   bool on = state == 2, busy = state == 1;
                   Color accent = on ? Green : busy ? Amber : Slate;
-                  Glow(g, new RectangleF(-40, -70, 440, 500), accent, on ? 85 : busy ? 70 : 50);
+                  Glow(g, new RectangleF(-50, -70, 440, 500), accent, on ? 85 : busy ? 70 : 50);
+                  var left = g.Save();
+                  off = new PointF(-10, 0);
+                  g.TranslateTransform(off.X, 0);
 
                   Write(g, "Hiwa VPN", 180, 30, 19, Color.White, true);
                   var gear = Box(310, 12, 36, 36);
@@ -702,8 +713,12 @@ jobs:
                       : warp ? (warpNote.Length > 0 ? warpNote : T("Tap the button to connect"))
                       : message == "Not connected" || message.Length == 0 ? T("Tap the button to connect") : T(message), 180, 311, 13, Grey);
 
+                  g.Restore(left);
+                  off = PointF.Empty;
+                  using (var pen = new Pen(Color.FromArgb(18, Color.White))) g.DrawLine(pen, 340, 24, 340, 476);
                   var move = g.Save();
-                  g.TranslateTransform(0, 14);
+                  g.TranslateTransform(550 - 180 * 1.2f, 24 - 312 * 1.2f);
+                  g.ScaleTransform(1.2f, 1.2f);
                   foreach (var dot in dots)
                       Disc(g, dot.Key.X, dot.Key.Y, 1.15f, on && dot.Value == mapCode ? Green : Color.FromArgb(42, 51, 69));
                   if (state != 0)
@@ -727,6 +742,9 @@ jobs:
                       }
                   }
                   g.Restore(move);
+                  var details = g.Save();
+                  g.TranslateTransform(550 - 180 * 1.2f, 262 - 482 * 1.2f);
+                  g.ScaleTransform(1.2f, 1.2f);
 
                   Panel(g, new RectangleF(16, 482, 328, 178), Color.FromArgb(23, 29, 42), Color.FromArgb(16, 21, 31));
                   if (!on || !Flag(g, mapCode, X(52) - 20, 496, 40)) Disc(g, X(52), 516, 20, Color.FromArgb(16, Color.White));
@@ -750,6 +768,9 @@ jobs:
                   }
                   Write(g, string.Format("{0}  {1:0.0} MB", T("Total used"), used), 180, 642, 11, Grey);
 
+                  g.Restore(details);
+                  off = new PointF(-10, -262);
+                  g.TranslateTransform(off.X, off.Y);
                   var card = new RectangleF(16, 678, 328, 76);
                   Panel(g, card, Color.FromArgb(35, 43, 61), Color.FromArgb(26, 33, 48));
                   if (warp || choice == null) Bolt(g, X(52), 716);
@@ -762,6 +783,8 @@ jobs:
                       if (!warp) { search = ""; expanded = null; Show(2); }
                       else { sheetWarp = true; Show(1); PickProtocol(); }
                   });
+                  g.TranslateTransform(-off.X, -off.Y);
+                  off = PointF.Empty;
               }
 
               void Tabs(Graphics g, float x, float y, float width, bool second, Action<bool> choose)
@@ -811,7 +834,7 @@ jobs:
                   Text2(g, T(name), 64, y + 23, 15, Color.White, false, -1);
                   Text2(g, value, 314, y + 23, 12, Grey, false, 1);
                   Chevron(g, 329, y + 23, false);
-                  if (y + 23 > 176) Tap(r, click);
+                  if (y + 23 > 98 && y + 23 < 500) Tap(r, click);
                   return y + 54;
               }
 
@@ -830,15 +853,13 @@ jobs:
 
               void DrawSheet(Graphics g)
               {
-                  using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, 360, 780);
-                  Tap(new RectangleF(0, 0, 360, 780), () => Show(0));
-                  var sheet = new RectangleF(2, 80, 356, 740);
+                          var sheet = new RectangleF(2, 6, 356, 520);
                   Panel(g, sheet, Color.FromArgb(24, 30, 47), Color.FromArgb(18, 23, 38));
                   Tap(sheet, () => { });
                   if (pickNames != null)
                   {
-                      Write(g, T(pickTitle), 180, 112, 18, Color.White, true);
-                      float row = 142;
+                      Write(g, T(pickTitle), 180, 34, 18, Color.White, true);
+                      float row = 64 - scroll;
                       for (int i = 0; i < pickNames.Length; i++, row += 52)
                       {
                           int index = i;
@@ -849,12 +870,13 @@ jobs:
                           if (i == pickAt) Disc(g, X(320), row + 22, 4, Green);
                           Tap(r, () => { pickNames = null; scroll = 0; pickDone(index); });
                       }
+                      scrollMax = Math.Max(0, row + scroll - 490);
                       return;
                   }
-                  Write(g, T("Settings"), 180, 108, 19, Color.White, true);
+                  Write(g, T("Settings"), 180, 30, 19, Color.White, true);
                   var state = g.Save();
-                  g.SetClip(new RectangleF(0, 176, 360, 604));
-                  float y = 180 - scroll;
+                  g.SetClip(new RectangleF(0, 98, 360, 402));
+                  float y = 100 - scroll;
                   if (sheetWarp)
                   {
                       y = Heading(g, y, "Connection");
@@ -896,8 +918,8 @@ jobs:
                   y = Item(g, y, "chart", "Statistics", "", () => MessageBox.Show(string.Format("{0}: {1}\n{2}: {3:0.0} MB", T("Time connected"),
                       State() == 2 ? (DateTime.Now - since).ToString(@"hh\:mm\:ss") : "00:00:00", T("Total used"), used), "Hiwa VPN"));
                   g.Restore(state);
-                  scrollMax = Math.Max(0, y + scroll - 770);
-                  Tabs(g, 14, 130, 332, sheetWarp, side => { sheetWarp = side; scroll = 0; });
+                  scrollMax = Math.Max(0, y + scroll - 490);
+                  Tabs(g, 14, 54, 332, sheetWarp, side => { sheetWarp = side; scroll = 0; });
               }
 
               void EditServer()
@@ -956,7 +978,7 @@ jobs:
               float Place(Graphics g, float y, float indent, string title, string detail, Action<float> badge, Action click, Action right)
               {
                   var r = new RectangleF(Rtl ? 12 : 12 + indent, y, 336 - indent, 52);
-                  if (y > 40 && y < 780)
+                  if (y > 40 && y < 500)
                   {
                       Panel(g, r, Color.FromArgb(24, 30, 47), Color.FromArgb(18, 23, 38));
                       badge(X(40 + indent));
@@ -970,7 +992,8 @@ jobs:
               void DrawLocations(Graphics g)
               {
                   var state = g.Save();
-                  g.SetClip(new RectangleF(0, 118, 360, 662));
+                  using (var back2 = new SolidBrush(BackColor)) g.FillRectangle(back2, 0, 0, 360, 500);
+                  g.SetClip(new RectangleF(0, 118, 360, 382));
                   float y = 122 - scroll;
                   if (search.Length == 0)
                       y = Place(g, y, 0, T("Smart Location"), T("Fastest server"), x => Bolt(g, x, y + 26), () => Connect2(null), null);
@@ -984,7 +1007,7 @@ jobs:
                       y = Place(g, y, 0, name, list.Count + (list.Count == 1 ? " server" : " servers"),
                           x => { if (!Flag(g, list[0][6], x - 16, top + 10, 32)) Disc(g, x, top + 26, 16, Slate); },
                           () => expanded = open ? null : name, null);
-                      if (top > 40 && top < 780) Chevron(g, 322, top + 26, true);
+                      if (top > 40 && top < 500) Chevron(g, 322, top + 26, true);
                       if (!open) continue;
                       float first = y;
                       y = Place(g, y, 24, T("Fastest server"), name, x => Bolt(g, x, first + 26), () => Connect2(list), null);
@@ -992,7 +1015,7 @@ jobs:
                       {
                           var server = p;
                           float row = y;
-                          if (row > 40 && row < 780) City(server[1]);
+                          if (row > 40 && row < 500) City(server[1]);
                           string city; cities.TryGetValue(server[1], out city);
                           bool liked = Favorites().Contains(server[1]);
                           y = Place(g, y, 24, city ?? "...", (server[3].Length > 0 ? server[3] + " ms  •  " : "") + server[1],
@@ -1002,7 +1025,7 @@ jobs:
                       }
                   }
                   g.Restore(state);
-                  scrollMax = Math.Max(0, y + scroll - 770);
+                  scrollMax = Math.Max(0, y + scroll - 490);
 
                   var back = Box(8, 8, 220, 40);
                   using (var pen = new Pen(Color.White, 2.2f))
@@ -1104,7 +1127,7 @@ jobs:
               {
                   if (warp) { if (warpState == 0) StartWarp(); else StopWarp(""); return; }
                   if (!power.Enabled) return;
-                  round = 0; tapTried = false; generation++;
+                  round = 0; tapTried = false; generation++; drops = 0;
                   if (vpn == null) Start(); else Stop("Not connected");
               }
 
@@ -1252,6 +1275,21 @@ jobs:
               static readonly string LastFile = Path.Combine(
                   Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HiwaVPN.last.txt");
               int generation;
+              int drops;
+              DateTime connectedAt;
+
+              // The tunnel closed by itself. Try again, but never more than a few times in a row.
+              void Dropped(Process process)
+              {
+                  if (vpn != process) return;
+                  if (!timeout.Enabled && (DateTime.Now - connectedAt).TotalSeconds < 60 && ++drops >= 3)
+                  {
+                      Stop("Connection failed");
+                      MessageBox.Show("The connection keeps dropping.\n\n" + LastLines(8), "Hiwa VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                      return;
+                  }
+                  TryNext();
+              }
               int round;
               bool tapTried;
               readonly StringBuilder openLog = new StringBuilder();
@@ -1530,7 +1568,7 @@ jobs:
                       {
                           string log = e.Data ?? "";
                           if (e.Data != null) OpenLog(log);
-                          if ((log.Contains("Options error") || log.Contains("adapters on this system") || log.Contains("requires elevation")) && !IsDisposed)
+                          if ((log.Contains("Options error") || log.Contains("adapters on this system") || log.Contains("requires elevation") || log.Contains("Completed With Errors")) && !IsDisposed)
                               BeginInvoke((Action)(() => LocalProblem(process, log)));
                           int stageReached = log.Contains("PUSH: Received") ? 85 : log.Contains("Peer Connection Initiated") ? 70
                               : log.Contains("TLS: Initial packet") ? 55 : log.Contains("link remote") ? 45 : 0;
@@ -1542,11 +1580,11 @@ jobs:
                                   // the server is answering: give it more time to finish
                                   if (timeout.Enabled) { timeout.Stop(); timeout.Start(); }
                               }));
-                          if (e.Data != null && e.Data.Contains("Initialization Sequence Completed") && !IsDisposed)
+                          if (e.Data != null && e.Data.Contains("Initialization Sequence Completed") && !e.Data.Contains("With Errors") && !IsDisposed)
                               BeginInvoke((Action)(() => Connected(process, p)));
                       };
                       process.EnableRaisingEvents = true;
-                      process.Exited += (s, e) => { if (!IsDisposed) BeginInvoke((Action)(() => { if (vpn == process) TryNext(); })); };
+                      process.Exited += (s, e) => { if (!IsDisposed) BeginInvoke((Action)(() => Dropped(process))); };
                       process.Start();
                       process.BeginOutputReadLine();
                       process.BeginErrorReadLine();
@@ -1570,6 +1608,7 @@ jobs:
               {
                   if (vpn != process) return;
                   timeout.Stop();
+                  connectedAt = DateTime.Now;
                   next = 0;
                   round = 0;
                   Remember(p[5]);
@@ -1587,9 +1626,15 @@ jobs:
                       float lat, lon;
                       if (vpn == process && get("country_code") == "IR")
                       {
-                          alive[p[1]] = -1;
-                          TryNext();
-                          return;
+                          // routes can need a moment; ask once more before judging, and never cycle servers for this
+                          json = await Task.Run(() => { Thread.Sleep(6000); return Download("https://ipwho.is/"); });
+                          if (vpn == process && get("country_code") == "IR")
+                          {
+                              Stop("Connection failed");
+                              MessageBox.Show("Traffic is not going through the VPN: the address is still in Iran.\n\n" + LastLines(8),
+                                  "Hiwa VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                              return;
+                          }
                       }
                       if (vpn == process)
                       {
