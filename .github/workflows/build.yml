@@ -2,7 +2,7 @@ name: Build APK
 on:
   push:
     branches: [main]
-    paths-ignore: [sources.txt]
+    paths: [.github/workflows/build.yml]   # other files must not publish a new app version
   workflow_dispatch:
 permissions:
   contents: write
