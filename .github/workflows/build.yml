@@ -250,11 +250,15 @@ jobs:
                   {"MASQUE HTTP/3", "60", "--masque --scan turbo --noize off"},
               };
               private volatile boolean noGateway;
+              static volatile int socksPort = 1819;   // 1821 when leaving through Psiphon
+              private String exit = "";
 
               private void run() {
                   Thread me = Thread.currentThread();
                   android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
                   int mode = prefs.getInt("protocol", 0), good = prefs.getInt("last_ok", -1);
+                  exit = prefs.getString("exit", "");
+                  socksPort = exit.isEmpty() ? 1819 : 1821;
                   List<Integer> order = new ArrayList<>();
                   if (mode >= 1 && mode <= ATTEMPTS.length) order.add(mode - 1);
                   else {
@@ -269,7 +273,7 @@ jobs:
                           message = title;
                           log.append("=== ").append(title).append(" ===\n");
                           Process process = launch(attempt[2], title, me);
-                          long end = System.currentTimeMillis() + Integer.parseInt(attempt[1]) * 1000L;
+                          long end = System.currentTimeMillis() + (Integer.parseInt(attempt[1]) + (exit.isEmpty() ? 0 : 150)) * 1000L;   // Psiphon needs longer
                           boolean ok = false;
                           while (System.currentTimeMillis() < end && alive(process) && !(noGateway && n + 1 < order.size())) {
                               if (worker != me || state == 0) return;
@@ -314,7 +318,9 @@ jobs:
                   command.add(getApplicationInfo().nativeLibraryDir + "/libaether.so");
                   command.addAll(Arrays.asList(withSettings(options).split("\\s+")));
                   command.addAll(Arrays.asList(setting("ip", "-4"), "--bind", "127.0.0.1:1819"));
+                  if (!exit.isEmpty()) command.addAll(Arrays.asList("--psiphon", "--psiphon-region", exit));
                   ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
+                  builder.environment().put("AETHER_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir);
                   builder.environment().put("HOME", getFilesDir().getPath());
                   builder.environment().put("TMPDIR", getCacheDir().getPath());
                   builder.environment().put("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts");
@@ -343,7 +349,7 @@ jobs:
               private synchronized boolean connect(Thread me) throws Exception {
                   if (worker != me || state == 0) return false;
                   Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
-                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer(setting("dns", "1.1.1.1,1.0.0.1").split(",")[0])
+                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer(exit.isEmpty() ? setting("dns", "1.1.1.1,1.0.0.1").split(",")[0] : "198.18.0.2")
                       .addAddress("fc00::1", 128).addRoute("::", 0);
                   vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
                   for (String app : getSharedPreferences("hiwa", MODE_PRIVATE).getStringSet("excluded", new HashSet<>()))
@@ -352,7 +358,8 @@ jobs:
                   if (tun == null) throw new IOException("VPN permission is missing");
                   File config = new File(getFilesDir(), "tunnel.yml");
                   try (Writer w = new FileWriter(config)) {
-                      w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: 1819\n  address: 127.0.0.1\n  udp: 'udp'\n");
+                      w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: " + socksPort + "\n  address: 127.0.0.1\n  udp: 'udp'\n");
+                      if (!exit.isEmpty()) w.write("mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n");
                   }
                   TProxyService.TProxyStartService(config.getPath(), tun.getFd());
                   state = 2;
@@ -363,7 +370,7 @@ jobs:
               private boolean works() {
                   try {
                       HttpURLConnection c = (HttpURLConnection) new URL("https://cp.cloudflare.com/generate_204")
-                          .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)));
+                          .openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", socksPort)));
                       c.setConnectTimeout(10000);
                       c.setReadTimeout(10000);
                       c.setUseCaches(false);
@@ -788,6 +795,9 @@ jobs:
                           new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
                           new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
                       heading(body, "Network");
+                      choice(body, sheet, R.drawable.ic_globe, "Exit country", "exit",
+                          new String[]{"", "DE", "NL", "GB", "FR", "US", "CA"},
+                          new String[]{"Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada"});
                       choice(body, sheet, R.drawable.ic_globe, "IP version", "ip",
                           new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
                       choice(body, sheet, R.drawable.ic_globe, "DNS", "dns",
@@ -1458,6 +1468,7 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   {"Tries each protocol until one works", "همه را امتحان می‌کند تا یکی وصل شود", "هەموویان تاقی دەکاتەوە تا یەکێکیان پەیوەست بێت"},
                   {"WARP inside WARP, slower but harder to block", "WARP داخل WARP؛ کندتر ولی مسدود کردنش سخت‌تر", "WARP لەناو WARP؛ خاوترە بەڵام بلۆککردنی قورسترە"},
                   {"Classic WARP tunnel, lowest overhead", "تونل کلاسیک WARP؛ سبک‌ترین", "تونێلی کلاسیکی WARP؛ سووکترین"},
@@ -1795,7 +1806,7 @@ jobs:
 
               String download(String url) throws IOException {
                   HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(WarpService.state == 2
-                      ? new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1819)) : Proxy.NO_PROXY);
+                      ? new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", WarpService.socksPort)) : Proxy.NO_PROXY);
                   c.setConnectTimeout(10000);
                   c.setReadTimeout(30000);
                   try (InputStream in = c.getInputStream()) {
@@ -2146,10 +2157,10 @@ jobs:
             IFS=: read name abi sum <<< "$pair"
             curl -fsSL --retry 3 $U/aether-android-$name.tar.gz -o $name.tar.gz
             echo "$sum  $name.tar.gz" | sha256sum -c
-            tar xzf $name.tar.gz aether && mv aether $L/$abi/libaether.so
+            tar xzf $name.tar.gz aether pt/psiphon-tunnel-core && mv aether $L/$abi/libaether.so && mv pt/psiphon-tunnel-core $L/$abi/libpsiphon.so
           done
           # Tunnel to SOCKS library (MIT), built from source
-          git clone -q --depth 1 --branch 2.9.3 --recursive --shallow-submodules https://github.com/heiher/hev-socks5-tunnel hev/jni
+          git clone -q --depth 1 --branch 2.13.0 --recursive --shallow-submodules https://github.com/heiher/hev-socks5-tunnel hev/jni
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           if ! (cd hev && "$NDK/ndk-build" -j4 APP_ABI="arm64-v8a armeabi-v7a" APP_CFLAGS="-O3 -DLWIP_ERRNO_STDINCLUDE=1") > ndk.log 2>&1; then
             cat ndk.log
@@ -2166,6 +2177,6 @@ jobs:
       - run: cp "$(find ics/main/build/outputs/apk -name '*.apk' | head -1)" HiwaVPN.apk
       - uses: actions/upload-artifact@v4
         with: {name: HiwaVPN, path: HiwaVPN.apk}
-      - run: gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "Engines from github.com/schwabe/ics-openvpn (GPL v2) 406ca60, github.com/CluvexStudio/Aether v2.5.0 (AGPL-3.0), heiher/hev-socks5-tunnel (MIT). App source is in this repository."
+      - run: gh release create v$GITHUB_RUN_NUMBER HiwaVPN.apk --repo $GITHUB_REPOSITORY --title "Hiwa VPN" --notes "Engines from github.com/schwabe/ics-openvpn (GPL v2) 406ca60, github.com/CluvexStudio/Aether v2.5.0 with psiphon-tunnel-core (GPL-3.0), (AGPL-3.0), heiher/hev-socks5-tunnel (MIT). App source is in this repository."
         env:
           GH_TOKEN: ${{ github.token }}
