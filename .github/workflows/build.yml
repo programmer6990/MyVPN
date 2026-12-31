@@ -458,7 +458,8 @@ jobs:
               final Handler handler = new Handler(Looper.getMainLooper());
               final Runnable failover = () -> {
                   if (!wanted) return;
-                  if (++tries < 8) connect();
+                  if (current != null) prefs.edit().putLong("failed:" + current, System.currentTimeMillis()).apply();
+                  if (++tries < 12) connect();
                   else {
                       stop();
                       status.setText("No server responded. Try another country");
@@ -477,7 +478,13 @@ jobs:
                       if (state.equals("AUTH")) target = Math.max(target, 60);
                       if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
                       if (state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES")) target = Math.max(target, 90);
-                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
+                      // the server is answering: give it time to finish
+                      if (wanted && (state.equals("AUTH") || state.equals("GET_CONFIG") || state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES"))) {
+                          handler.removeCallbacks(failover);
+                          handler.postDelayed(failover, 12000);
+                      }
+                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).remove("failed:" + current)
+                          .putInt("worked:" + current, Math.min(5, prefs.getInt("worked:" + current, 0) + 1)).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -2035,7 +2042,11 @@ jobs:
                   Long ms = alive.get(p[1]);
                   double capacity = 1;
                   try { capacity += Double.parseDouble(p[4]); } catch (Exception ignored) { }
-                  return ms == null || ms < 0 ? 0 : Math.sqrt(capacity) / (ms + 60);
+                  if (ms == null || ms < 0) return 0;
+                  // servers that really connected from this phone come first, ones that just failed go last
+                  double history = 1 + prefs.getInt("worked:" + p[1], 0);
+                  if (System.currentTimeMillis() - prefs.getLong("failed:" + p[1], 0) < 30 * 60 * 1000) history = 0.05;
+                  return history * Math.sqrt(capacity) / (ms + 60);
               }
 
               boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
@@ -2071,7 +2082,7 @@ jobs:
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 13000);
+                      handler.postDelayed(failover, 8000);   // no answer at all: go to the next one
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
