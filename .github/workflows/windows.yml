@@ -71,6 +71,7 @@ jobs:
           curl -fsSL --retry 3 https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-windows-x86_64.zip -o aether.zip
           echo "5e1200abf0c4ad0ed26677d4af8622b08aa4adb8005abd9bd28ed1e03102ed0e  aether.zip" | sha256sum -c
           unzip -o -j aether.zip aether.exe
+          unzip -o -j aether.zip pt/psiphon-tunnel-core.exe
           cat > HiwaVPN.cs <<'EOF'
           using System;
           using System.Collections.Generic;
@@ -431,15 +432,28 @@ jobs:
                       if (!File.Exists(path) || new FileInfo(path).Length != packed.Length)
                           using (var target = File.Create(path)) packed.CopyTo(target);
                   }
+                  Directory.CreateDirectory(Path.Combine(WarpFolder, "pt"));
+                  string helper = Path.Combine(WarpFolder, "pt", "psiphon-tunnel-core.exe");
+                  using (var packed = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("psiphon.exe"))
+                      if (packed != null && (!File.Exists(helper) || new FileInfo(helper).Length != packed.Length))
+                          using (var target = File.Create(helper)) packed.CopyTo(target);
                   return path;
               }
 
+              static void KillHelper()
+              {
+                  foreach (var p in Process.GetProcessesByName("psiphon-tunnel-core"))
+                      try { if (p.MainModule.FileName.StartsWith(WarpFolder, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); } }
+                      catch (Exception) { }
+              }
+              
               void KillEngine()
               {
                   var process = warpEngine;
                   warpEngine = null;
                   try { if (process != null && !process.HasExited) { process.Kill(); process.WaitForExit(3000); } }
                   catch (Exception) { }
+                  KillHelper();
               }
 
               void StopWarp(string note)
@@ -472,6 +486,7 @@ jobs:
                   try
                   {
                       string engine = await Task.Run(() => ExtractEngine());
+                      string away = Option("exit", "");   // empty: plain WARP
                       foreach (int index in order)
                       {
                           if (run != warpRun) return;
@@ -481,7 +496,8 @@ jobs:
                           warpListening = warpNoGateway = false;
                           shown = 0;
                           var process = new Process();
-                          process.StartInfo = new ProcessStartInfo(engine, WithOptions(attempt[2]) + " --bind 127.0.0.1:1819 --http-proxy " + OurProxy)
+                          process.StartInfo = new ProcessStartInfo(engine, WithOptions(attempt[2]) + " --bind 127.0.0.1:1819" + (away.Length == 0 ? " --http-proxy " + OurProxy
+                              : " --psiphon --psiphon-region " + away + " --psiphon-http " + OurProxy))
                               { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = WarpFolder };
                           process.OutputDataReceived += (s, e) => Log(e.Data);
                           process.ErrorDataReceived += (s, e) => Log(e.Data);
@@ -489,7 +505,7 @@ jobs:
                           process.BeginOutputReadLine();
                           process.BeginErrorReadLine();
                           warpEngine = process;
-                          var end = DateTime.Now.AddSeconds(int.Parse(attempt[1]));
+                          var end = DateTime.Now.AddSeconds(int.Parse(attempt[1]) + (away.Length == 0 ? 0 : 150));
                           bool ok = false;
                           while (run == warpRun && DateTime.Now < end && !process.HasExited && !(warpNoGateway && index != order.Last()))
                           {
@@ -884,6 +900,7 @@ jobs:
                       y = Choice(g, y, "refresh", "Scan mode", "scan", new[] { "", "turbo", "balanced", "thorough", "verified", "ironclad" }, new[] { "Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad" });
                       y = Choice(g, y, "data", "Obfuscation", "noize", new[] { "", "off", "light", "firewall", "balanced", "gfw", "aggressive" }, new[] { "Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive" });
                       y = Heading(g, y, "Network");
+                      y = Choice(g, y, "globe", "Exit country", "exit", new[] { "", "DE", "NL", "GB", "FR", "US", "CA" }, new[] { "Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada" });
                       y = Choice(g, y, "globe", "IP version", "ip", new[] { "-4", "-6", "--dual" }, new[] { "IPv4", "IPv6", "IPv4 + IPv6" });
                       y = Choice(g, y, "globe", "DNS", "dns", new[] { "1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112" }, new[] { "Cloudflare", "Google", "Quad9" });
                       y = Choice(g, y, "bolt", "TLS fragment", "fragment", new[] { "", "on" }, new[] { "Auto", "On" });
@@ -1387,6 +1404,7 @@ jobs:
                   new[] {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
                   new[] {"Servers", "سرورها", "سێرڤەرەکان"},
                   new[] {"General", "عمومی", "گشتی"},
+                  new[] {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   new[] {"Scan mode", "حالت اسکن", "جۆری سکان"},
                   new[] {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},
                   new[] {"IP version", "نسخه IP", "وەشانی IP"},
@@ -1692,7 +1710,7 @@ jobs:
           }
           EOF
           R=$(for f in flags/*.png; do printf -- '-resource:%s,%s ' $f $(basename $f); done)
-          mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi -resource:aether.exe,aether.exe $R HiwaVPN.cs
+          mcs -sdk:4.8-api -target:winexe -win32icon:hiwa.ico -out:HiwaVPN.exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -resource:world.txt,world.txt -resource:openvpn.msi,openvpn.msi -resource:aether.exe,aether.exe -resource:psiphon-tunnel-core.exe,psiphon.exe $R HiwaVPN.cs
           cat > setup.nsi <<'EOF'
           Unicode true
           !include "MUI2.nsh"
@@ -1751,7 +1769,7 @@ jobs:
           makensis -V2 setup.nsi
       - name: Publish
         run: |
-          gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2) and Aether v2.5.0 (AGPL-3.0, github.com/CluvexStudio/Aether)." --latest=false || true
+          gh release create windows --repo $GITHUB_REPOSITORY --title "Hiwa VPN for Windows" --notes "Includes the official OpenVPN installer (GPL v2) and Aether v2.5.0 with psiphon-tunnel-core (GPL-3.0) (AGPL-3.0, github.com/CluvexStudio/Aether)." --latest=false || true
           gh release upload windows HiwaVPN-Setup.exe --repo $GITHUB_REPOSITORY --clobber
           gh release delete-asset windows HiwaVPN.exe --repo $GITHUB_REPOSITORY --yes || true
         env:
