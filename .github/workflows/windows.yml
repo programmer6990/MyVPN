@@ -1139,7 +1139,12 @@ jobs:
 
               static string Download(string url)
               {
-                  using (var web = new WebClient { Encoding = Encoding.UTF8 }) return web.DownloadString(url);
+                  // a new connection every time: one left open from before the VPN connected still goes around the tunnel
+                  var request = (HttpWebRequest)WebRequest.Create(url);
+                  request.KeepAlive = false;
+                  request.ConnectionGroupName = Guid.NewGuid().ToString("N");
+                  using (var response = request.GetResponse())
+                  using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
               }
 
               static double Rank(string[] p)
