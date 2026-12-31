@@ -330,6 +330,11 @@ jobs:
                   new[] { "MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced" },
                   new[] { "MASQUE HTTP/3", "60", "--masque --scan turbo --noize off" },
               };
+              // Fast foreign exit: gool carried over MASQUE, no Psiphon
+              static readonly string[][] Fast = {
+                  new[] { "Fast Gool HTTP/3", "90", "--gool --exit-loc !IR --scan balanced --noize balanced" + Common },
+                  new[] { "Fast Gool HTTP/2", "200", "--gool --h2 --fragment --exit-loc !IR --scan balanced" + Common },
+              };
               static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
               static readonly string WarpFolder = Path.Combine(Home, "HiwaVPN-warp"), ProxyBackup = Path.Combine(Home, "HiwaVPN.proxy.txt"),
                   ProtocolFile = Path.Combine(Home, "HiwaVPN.protocol.txt"), EngineFile = Path.Combine(Home, "HiwaVPN.engine.txt"),
@@ -486,11 +491,13 @@ jobs:
                   try
                   {
                       string engine = await Task.Run(() => ExtractEngine());
-                      string away = Option("exit", "");   // empty: plain WARP
+                      bool fast = Option("fast", "") == "on";   // the switch wins over the exit country
+                      string away = fast ? "" : Option("exit", "");
+                      if (fast) order = new List<int> { 0, 1 };
                       foreach (int index in order)
                       {
                           if (run != warpRun) return;
-                          var attempt = Attempts[index];
+                          var attempt = (fast ? Fast : Attempts)[index];
                           warpNote = attempt[0];
                           Log("=== " + attempt[0] + " ===");
                           warpListening = warpNoGateway = false;
@@ -900,6 +907,7 @@ jobs:
                       y = Choice(g, y, "refresh", "Scan mode", "scan", new[] { "", "turbo", "balanced", "thorough", "verified", "ironclad" }, new[] { "Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad" });
                       y = Choice(g, y, "data", "Obfuscation", "noize", new[] { "", "off", "light", "firewall", "balanced", "gfw", "aggressive" }, new[] { "Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive" });
                       y = Heading(g, y, "Network");
+                      y = Choice(g, y, "bolt", "Fast foreign", "fast", new[] { "", "on" }, new[] { "Off", "On" });
                       y = Choice(g, y, "globe", "Exit country", "exit", new[] { "", "DE", "NL", "GB", "FR", "US", "CA" }, new[] { "Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada" });
                       y = Choice(g, y, "globe", "IP version", "ip", new[] { "-4", "-6", "--dual" }, new[] { "IPv4", "IPv6", "IPv4 + IPv6" });
                       y = Choice(g, y, "globe", "DNS", "dns", new[] { "1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112" }, new[] { "Cloudflare", "Google", "Quad9" });
@@ -1404,6 +1412,7 @@ jobs:
                   new[] {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
                   new[] {"Servers", "سرورها", "سێرڤەرەکان"},
                   new[] {"General", "عمومی", "گشتی"},
+                  new[] {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
                   new[] {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   new[] {"Scan mode", "حالت اسکن", "جۆری سکان"},
                   new[] {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},

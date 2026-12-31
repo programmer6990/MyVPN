@@ -249,6 +249,11 @@ jobs:
                   {"MASQUE HTTP/2", "240", "--masque --h2 --fragment --scan balanced"},
                   {"MASQUE HTTP/3", "60", "--masque --scan turbo --noize off"},
               };
+              // Fast foreign exit: gool carried over MASQUE, no Psiphon
+              static final String[][] FAST = {
+                  {"Fast Gool HTTP/3", "90", "--gool --exit-loc !IR --scan balanced --noize balanced" + COMMON},
+                  {"Fast Gool HTTP/2", "200", "--gool --h2 --fragment --exit-loc !IR --scan balanced" + COMMON},
+              };
               private volatile boolean noGateway;
               static volatile int socksPort = 1819;   // 1821 when leaving through Psiphon
               private String exit = "";
@@ -258,6 +263,8 @@ jobs:
                   android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
                   int mode = prefs.getInt("protocol", 0), good = prefs.getInt("last_ok", -1);
                   exit = prefs.getString("exit", "");
+                  boolean fast = prefs.getString("fast", "").equals("on");
+                  if (fast) exit = "";   // the switch wins over the exit country
                   socksPort = exit.isEmpty() ? 1819 : 1821;
                   List<Integer> order = new ArrayList<>();
                   if (mode >= 1 && mode <= ATTEMPTS.length) order.add(mode - 1);
@@ -266,8 +273,10 @@ jobs:
                       for (int i = 0; i < ATTEMPTS.length; i++) if (i != good) order.add(i);
                   }
                   try {
+                      if (fast) { order.clear(); order.add(0); order.add(1); }
+                      String[][] attempts = fast ? FAST : ATTEMPTS;
                       for (int n = 0; n < order.size(); n++) {
-                          String[] attempt = ATTEMPTS[order.get(n)];
+                          String[] attempt = attempts[order.get(n)];
                           if (worker != me || state == 0) return;
                           String title = "Trying " + (n + 1) + " of " + order.size() + ": " + attempt[0];
                           message = title;
@@ -282,7 +291,7 @@ jobs:
                           }
                           if (ok) {
                               if (connect(me)) {
-                                  prefs.edit().putInt("last_ok", order.get(n)).apply();
+                                  if (!fast) prefs.edit().putInt("last_ok", order.get(n)).apply();
                                   process.waitFor();
                                   if (worker == me && state != 0) stop("The engine stopped. Connect again.");
                               }
@@ -795,6 +804,8 @@ jobs:
                           new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
                           new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
                       heading(body, "Network");
+                      choice(body, sheet, R.drawable.ic_bolt, "Fast foreign", "fast",
+                          new String[]{"", "on"}, new String[]{"Off", "On"});
                       choice(body, sheet, R.drawable.ic_globe, "Exit country", "exit",
                           new String[]{"", "DE", "NL", "GB", "FR", "US", "CA"},
                           new String[]{"Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada"});
@@ -1468,6 +1479,7 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
                   {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   {"Tries each protocol until one works", "همه را امتحان می‌کند تا یکی وصل شود", "هەموویان تاقی دەکاتەوە تا یەکێکیان پەیوەست بێت"},
                   {"WARP inside WARP, slower but harder to block", "WARP داخل WARP؛ کندتر ولی مسدود کردنش سخت‌تر", "WARP لەناو WARP؛ خاوترە بەڵام بلۆککردنی قورسترە"},
