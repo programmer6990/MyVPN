@@ -1308,8 +1308,8 @@ jobs:
               {
                   lock (openLog)
                   {
-                      var lines = openLog.ToString().Split(new[] { '\n' }).Where(l => Regex.IsMatch(l, "route|redirect|PUSH|ipv6|IPv6|netsh|ERROR|failed|WARNING: (this|potential)", RegexOptions.IgnoreCase)).ToArray();
-                      return string.Join("\n", lines.Skip(Math.Max(0, lines.Length - 12)).Select(l => l.Trim()).ToArray());
+                      var lines = openLog.ToString().Split(new[] { '\n' }).Where(l => Regex.IsMatch(l, "route|redirect|PUSH|ifconfig|gateway|topology|netsh|ERROR|failed|WARNING: (this|potential)", RegexOptions.IgnoreCase)).ToArray();
+                      return string.Join("\n", lines.Skip(Math.Max(0, lines.Length - 25)).Select(l => l.Trim()).ToArray());
                   }
               }
 
@@ -1570,7 +1570,7 @@ jobs:
                       stopSignal = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
                       var process = new Process();
                       process.StartInfo = new ProcessStartInfo(FindOpenVpn(), "--config \"" + file + "\" --service " + signal + " 0"
-                          + " --data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC --tls-cert-profile insecure --block-outside-dns --ifconfig-ipv6 fd15:53b6:dead::2/64 fd15:53b6:dead::1 --redirect-gateway def1 ipv6 --block-ipv6 --disable-dco --connect-timeout 8 --connect-retry-max 1")
+                          + " --data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC --tls-cert-profile insecure --block-outside-dns --ifconfig-ipv6 fd15:53b6:dead::2/64 fd15:53b6:dead::1 --redirect-gateway def1 ipv6 --block-ipv6 --disable-dco --topology net30 --verb 3 --connect-timeout 8 --connect-retry-max 1")
                           { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                       OpenLog("=== " + p[5] + " " + p[1] + " ===");
                       process.ErrorDataReceived += (s, e) => { if (e.Data != null) OpenLog(e.Data); };
