@@ -254,18 +254,21 @@ jobs:
                   {"Fast Gool HTTP/3", "90", "--gool --exit-loc !IR --scan balanced --noize balanced" + COMMON},
                   {"Fast Gool HTTP/2", "200", "--gool --h2 --fragment --exit-loc !IR --scan balanced" + COMMON},
               };
+              static final String[][] DIRECT = { {"Psiphon", "300", "--psiphon-only"} };
               private volatile boolean noGateway;
               static volatile int socksPort = 1819;   // 1821 when leaving through Psiphon
               private String exit = "";
+              private boolean direct;   // Psiphon alone, without WARP
 
               private void run() {
                   Thread me = Thread.currentThread();
                   android.content.SharedPreferences prefs = getSharedPreferences("warp", MODE_PRIVATE);
                   int mode = prefs.getInt("protocol", 0), good = prefs.getInt("last_ok", -1);
                   exit = prefs.getString("exit", "");
-                  boolean fast = prefs.getString("fast", "").equals("on");
+                  boolean fast = !direct && prefs.getString("fast", "").equals("on");
                   if (fast) exit = "";   // the switch wins over the exit country
-                  socksPort = exit.isEmpty() ? 1819 : 1821;
+                  direct = prefs.getString("psiphon", "").equals("on");
+                  socksPort = direct || exit.isEmpty() ? 1819 : 1821;
                   List<Integer> order = new ArrayList<>();
                   if (mode >= 1 && mode <= ATTEMPTS.length) order.add(mode - 1);
                   else {
@@ -274,7 +277,8 @@ jobs:
                   }
                   try {
                       if (fast) { order.clear(); order.add(0); order.add(1); }
-                      String[][] attempts = fast ? FAST : ATTEMPTS;
+                      if (direct) { order.clear(); order.add(0); }
+                      String[][] attempts = direct ? DIRECT : fast ? FAST : ATTEMPTS;
                       for (int n = 0; n < order.size(); n++) {
                           String[] attempt = attempts[order.get(n)];
                           if (worker != me || state == 0) return;
@@ -291,7 +295,7 @@ jobs:
                           }
                           if (ok) {
                               if (connect(me)) {
-                                  if (!fast) prefs.edit().putInt("last_ok", order.get(n)).apply();
+                                  if (!fast && !direct) prefs.edit().putInt("last_ok", order.get(n)).apply();
                                   process.waitFor();
                                   if (worker == me && state != 0) stop("The engine stopped. Connect again.");
                               }
@@ -325,9 +329,13 @@ jobs:
               private Process launch(String options, String title, Thread me) throws IOException {
                   List<String> command = new ArrayList<>();
                   command.add(getApplicationInfo().nativeLibraryDir + "/libaether.so");
-                  command.addAll(Arrays.asList(withSettings(options).split("\\s+")));
-                  command.addAll(Arrays.asList(setting("ip", "-4"), "--bind", "127.0.0.1:1819"));
-                  if (!exit.isEmpty()) command.addAll(Arrays.asList("--psiphon", "--psiphon-region", exit));
+                  command.addAll(Arrays.asList((direct ? options : withSettings(options)).split("\\s+")));
+                  if (!direct) command.add(setting("ip", "-4"));
+                  command.addAll(Arrays.asList("--bind", "127.0.0.1:1819"));
+                  if (!exit.isEmpty()) {
+                      if (!direct) command.add("--psiphon");
+                      command.addAll(Arrays.asList("--psiphon-region", exit));
+                  }
                   ProcessBuilder builder = new ProcessBuilder(command).directory(getFilesDir()).redirectErrorStream(true);
                   builder.environment().put("AETHER_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir);
                   builder.environment().put("HOME", getFilesDir().getPath());
@@ -358,7 +366,7 @@ jobs:
               private synchronized boolean connect(Thread me) throws Exception {
                   if (worker != me || state == 0) return false;
                   Builder vpn = new Builder().setSession("Hiwa WARP").setMtu(8500)
-                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer(exit.isEmpty() ? setting("dns", "1.1.1.1,1.0.0.1").split(",")[0] : "198.18.0.2")
+                      .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer(!direct && exit.isEmpty() ? setting("dns", "1.1.1.1,1.0.0.1").split(",")[0] : "198.18.0.2")
                       .addAddress("fc00::1", 128).addRoute("::", 0);
                   vpn.addDisallowedApplication(getPackageName());   // the engine itself must not loop into the tunnel
                   for (String app : getSharedPreferences("hiwa", MODE_PRIVATE).getStringSet("excluded", new HashSet<>()))
@@ -368,7 +376,7 @@ jobs:
                   File config = new File(getFilesDir(), "tunnel.yml");
                   try (Writer w = new FileWriter(config)) {
                       w.write("tunnel:\n  mtu: 8500\nsocks5:\n  port: " + socksPort + "\n  address: 127.0.0.1\n  udp: 'udp'\n");
-                      if (!exit.isEmpty()) w.write("mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n");
+                      if (direct || !exit.isEmpty()) w.write("mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 100.64.0.0\n  netmask: 255.192.0.0\n  cache-size: 10000\n");
                   }
                   TProxyService.TProxyStartService(config.getPath(), tun.getFd());
                   state = 2;
@@ -474,8 +482,7 @@ jobs:
               final Handler handler = new Handler(Looper.getMainLooper());
               final Runnable failover = () -> {
                   if (!wanted) return;
-                  if (current != null) prefs.edit().putLong("failed:" + current, System.currentTimeMillis()).apply();
-                  if (++tries < 12) connect();
+                  if (++tries < 8) connect();
                   else {
                       stop();
                       status.setText("No server responded. Try another country");
@@ -494,13 +501,7 @@ jobs:
                       if (state.equals("AUTH")) target = Math.max(target, 60);
                       if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
                       if (state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES")) target = Math.max(target, 90);
-                      // the server is answering: give it time to finish
-                      if (wanted && (state.equals("AUTH") || state.equals("GET_CONFIG") || state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES"))) {
-                          handler.removeCallbacks(failover);
-                          handler.postDelayed(failover, 12000);
-                      }
-                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).remove("failed:" + current)
-                          .putInt("worked:" + current, Math.min(5, prefs.getInt("worked:" + current, 0) + 1)).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
+                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
                       else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
                           else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
                           else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
@@ -804,6 +805,8 @@ jobs:
                           new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
                           new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
                       heading(body, "Network");
+                      choice(body, sheet, R.drawable.ic_globe, "Psiphon direct", "psiphon",
+                          new String[]{"", "on"}, new String[]{"Off", "On"});
                       choice(body, sheet, R.drawable.ic_bolt, "Fast foreign", "fast",
                           new String[]{"", "on"}, new String[]{"Off", "On"});
                       choice(body, sheet, R.drawable.ic_globe, "Exit country", "exit",
@@ -1479,6 +1482,7 @@ jobs:
               // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
+                  {"Psiphon direct", "Psiphon مستقیم", "Psiphon ڕاستەوخۆ"},
                   {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
                   {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   {"Tries each protocol until one works", "همه را امتحان می‌کند تا یکی وصل شود", "هەموویان تاقی دەکاتەوە تا یەکێکیان پەیوەست بێت"},
@@ -2065,11 +2069,7 @@ jobs:
                   Long ms = alive.get(p[1]);
                   double capacity = 1;
                   try { capacity += Double.parseDouble(p[4]); } catch (Exception ignored) { }
-                  if (ms == null || ms < 0) return 0;
-                  // servers that really connected from this phone come first, ones that just failed go last
-                  double history = 1 + prefs.getInt("worked:" + p[1], 0);
-                  if (System.currentTimeMillis() - prefs.getLong("failed:" + p[1], 0) < 30 * 60 * 1000) history = 0.05;
-                  return history * Math.sqrt(capacity) / (ms + 60);
+                  return ms == null || ms < 0 ? 0 : Math.sqrt(capacity) / (ms + 60);
               }
 
               boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
@@ -2105,7 +2105,7 @@ jobs:
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);
-                      handler.postDelayed(failover, 8000);   // no answer at all: go to the next one
+                      handler.postDelayed(failover, 13000);
                   } catch (Exception e) { paint(0, "Error: " + e.getMessage()); }
               }
 
