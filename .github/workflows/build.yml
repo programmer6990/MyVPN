@@ -1366,7 +1366,6 @@ jobs:
               }
               TextView tabOpen, tabWarp;
               int warpShown = -1;
-              long warpBytes, warpSince;
 
               boolean warpMode() { return prefs.getBoolean("warp", false); }
 
@@ -1850,7 +1849,7 @@ jobs:
                               StringBuilder all = new StringBuilder(text);
                               long extra = System.currentTimeMillis() + 3000;
                               for (java.util.concurrent.Future<String> more; (more = done.poll(Math.max(1, extra - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS)) != null; )
-                                  try { all.append("\\n").append(more.get()); } catch (Exception ignored) { }
+                                  try { all.append("\n").append(more.get()); } catch (Exception ignored) { }
                               return all.toString();
                           } catch (Exception ignored) { }
                       }
@@ -1864,13 +1863,13 @@ jobs:
                   for (String raw : config.split("\\n")) {
                       String line = raw.trim();
                       if (block != null) {
-                          out.append(line).append('\\n');
+                          out.append(line).append('\n');
                           if (line.equals("</" + block + ">")) block = null;
                       } else if (line.equals("<ca>") || line.equals("<cert>") || line.equals("<key>")) {
                           block = line.substring(1, line.length() - 1);
-                          out.append(line).append('\\n');
+                          out.append(line).append('\n');
                       } else if (line.matches("client|dev tun|proto (tcp|udp)|remote [\\w.\\-]+ \\d+|cipher [\\w\\-]+|auth [\\w\\-]+|resolv-retry \\w+|nobind|persist-key|persist-tun"))
-                          out.append(line).append('\\n');
+                          out.append(line).append('\n');
                   }
                   return out.toString();
               }
@@ -2068,7 +2067,8 @@ jobs:
                   super.onDestroy();
               }
           }
-          EOF          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
+          EOF
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
           cat > patch.py <<'EOF'
           import re,os
           p='ics/main/build.gradle.kts'
