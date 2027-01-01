@@ -10,7 +10,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with: {distribution: temurin, java-version: '21'}
       - name: Create project
         env:
@@ -660,7 +660,7 @@ jobs:
                       .setPositiveButton("OK", (d, i) -> {
                           if (warpMode()) { toggleWarp(); return; }
                           queue = null; tries = 0; attempt = 0;
-                          handler.postDelayed(this::connect, 500);
+                          handler.postDelayed(() -> connect(), 500);
                       })
                       .setNegativeButton(tr("Cancel"), null);
                   errorBox = box.show();
@@ -1819,7 +1819,7 @@ jobs:
                           if (!saved) updated = System.currentTimeMillis();
                           else if (retries++ < 3) handler.postDelayed(reload, 15000);
                           servers = found;
-                          handler.postDelayed(this::scan, 1500);
+                          handler.postDelayed(() -> scan(), 1500);
                           SharedPreferences.Editor e = prefs.edit();
                           for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
                           e.apply();
