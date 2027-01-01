@@ -336,6 +336,7 @@ jobs:
               };
               static final String[][] DIRECT = { {"Psiphon", "300", "--psiphon-only"} };
               private volatile boolean noGateway;
+              static volatile int ms = -1;   // response time through the tunnel
               static volatile int socksPort = 1819;   // 1821 when leaving through Psiphon
               private String exit = "";
               private boolean direct;   // Psiphon alone, without WARP
@@ -359,6 +360,7 @@ jobs:
                       if (fast) { order.clear(); order.add(0); order.add(1); }
                       if (direct) { order.clear(); order.add(0); }
                       String[][] attempts = direct ? DIRECT : fast ? FAST : ATTEMPTS;
+                      int drops = 0;
                       for (int n = 0; n < order.size(); n++) {
                           String[] attempt = attempts[order.get(n)];
                           if (worker != me || state == 0) return;
@@ -376,8 +378,13 @@ jobs:
                           if (ok) {
                               if (connect(me)) {
                                   if (!fast && !direct) prefs.edit().putInt("last_ok", order.get(n)).apply();
+                                  long began = System.currentTimeMillis();
                                   process.waitFor();
-                                  if (worker == me && state != 0) stop("The engine stopped. Connect again.");
+                                  if (worker == me && state != 0) {
+                                      if (System.currentTimeMillis() - began > 60000) drops = 0;
+                                      if (++drops <= 3 && reconnecting(me)) { n--; continue; }
+                                      stop("The engine stopped. Connect again.");
+                                  }
                               }
                               return;
                           }
@@ -471,7 +478,10 @@ jobs:
                       c.setConnectTimeout(10000);
                       c.setReadTimeout(10000);
                       c.setUseCaches(false);
-                      return c.getResponseCode() == 204;
+                      long from = System.currentTimeMillis();
+                      boolean good = c.getResponseCode() == 204;
+                      if (good) ms = (int) (System.currentTimeMillis() - from);
+                      return good;
                   } catch (IOException e) {
                   if (log.indexOf("socks5 server listening") >= 0) log.append("app check failed: " + e + "\n");
                   return false;
@@ -484,6 +494,17 @@ jobs:
                   for (int i = Math.max(0, lines.length - 4); i < lines.length; i++)
                       out.append(lines[i].replaceAll("^\\[[^\\]]*\\]\\s*", "")).append('\n');
                   return out.toString().trim();
+              }
+
+              // the engine died: close the tunnel and try the same route again
+              private synchronized boolean reconnecting(Thread me) {
+                  if (worker != me || state == 0) return false;
+                  if (state == 2) TProxyService.TProxyStopService();
+                  try { if (tun != null) tun.close(); } catch (IOException ignored) { }
+                  tun = null;
+                  state = 1;
+                  message = "Reconnecting...";
+                  return true;
               }
 
               private synchronized void stop(String why) {
@@ -1041,7 +1062,12 @@ jobs:
                   arrow.setTextColor(0xFFC3CBDA);
                   arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
                   arrow.setPaddingRelative(dp(8), 0, 0, 0);
-                  place.setOnClickListener(v -> { if (warpMode()) chooseProtocol(); else pick(); });
+                  place.setOnClickListener(v -> {
+                      if (!warpMode()) pick();
+                      else if (!psiphon()) chooseProtocol();
+                      else pickValue("Exit country", "exit", new String[]{"", "DE", "NL", "GB", "FR", "US", "CA"},
+                          new String[]{"Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada"}, false);
+                  });
                   LinearLayout.LayoutParams placeLp = box(-2, -2, 10, 0);
                   placeLp.gravity = Gravity.CENTER_HORIZONTAL;
                   topOverlay.addView(place, placeLp);
@@ -1089,6 +1115,7 @@ jobs:
                   sliderView.setOnTouchListener((v, e) -> {
                       float maxTravel = Math.max(1f, v.getWidth() - dp(62));
                       if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                      if (state == 0 && e.getX() > dp(75)) return false;
                           dragging = true;
                           dragX = Math.max(0f, Math.min(maxTravel, e.getX() - dp(31)));
                           v.invalidate();
@@ -1099,7 +1126,8 @@ jobs:
                           return true;
                       } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
                           dragging = false;
-                          boolean triggered = dragX > maxTravel * 0.65f || (e.getAction() == MotionEvent.ACTION_UP && Math.abs(e.getX() - dp(31)) < dp(24));
+                          boolean up = e.getAction() == MotionEvent.ACTION_UP;
+                      boolean triggered = up && (state == 0 ? dragX >= maxTravel * 0.95f : e.getEventTime() - e.getDownTime() < 400);
                           dragX = 0f;
                           v.invalidate();
                           if (triggered) toggle();
@@ -1151,7 +1179,7 @@ jobs:
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                   float r = h / 2f, knobR = h / 2f - dp(5);
                   float maxTravel = Math.max(0f, w - knobR * 2 - dp(10));
-                  float travel = state == 2 ? maxTravel : state == 1 ? maxTravel * 0.4f : dragX;
+                  float travel = state == 2 ? maxTravel : state == 1 ? maxTravel * Math.max(0, Math.min(100, shown)) / 100f : dragX;
                   float kx = dp(5) + travel;
                   int accent = state == 2 ? 0xFF34D98B : state == 1 ? 0xFFF5A524 : 0xFF94A3B8;
 
@@ -1170,8 +1198,9 @@ jobs:
                   String txt = state == 2 ? tr("Connected \u2022 Tap to stop")
                       : state == 1 ? (int) shown + "% \u2022 " + tr("Connecting")
                       : tr("Slide to connect");
-                  float left = state == 2 ? dp(12) : kx + knobR * 2 + dp(8);
-                  float right = state == 2 ? kx - dp(8) : w - dp(12);
+                  boolean before = state == 2 || (state == 1 && travel > maxTravel / 2);
+              float left = before ? dp(12) : kx + knobR * 2 + dp(8);
+                  float right = before ? kx - dp(8) : w - dp(12);
                   p.setStyle(Paint.Style.FILL);
                   p.setColor(Color.WHITE);
                   p.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1254,7 +1283,7 @@ jobs:
                   if (on) name = !exitCountry.isEmpty() ? exitCountry : server;
                   else if (warp) name = psiphon() ? "Psiphon" : "WARP \u2022 " + warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)];
                   else name = selected != null ? selected : tr("Smart Location");
-                  Long ms = on && !warp ? alive.get(current) : null;
+                  Long ms = !on ? null : warp ? (WarpService.ms >= 0 ? Long.valueOf(WarpService.ms) : null) : alive.get(current);
                   android.text.SpannableString pill = new android.text.SpannableString(ms != null && ms >= 0 ? name + "  \u2022 " + ms + " ms" : name);
                   pill.setSpan(new android.text.style.ForegroundColorSpan(0xFF34D98B), name.length(), pill.length(), 0);
                   location.setText(pill);
@@ -1545,6 +1574,7 @@ jobs:
               static final String[][] WORDS = {
                   {"Psiphon direct", "Psiphon مستقیم", "Psiphon ڕاستەوخۆ"},
                   {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
+                  {"Reconnecting...", "اتصال قطع شد، دوباره وصل می‌شود…", "پچڕا، دووبارە پەیوەست دەبێتەوە…"},
                   {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   {"Tries each protocol until one works", "همه را امتحان می‌کند تا یکی وصل شود", "هەموویان تاقی دەکاتەوە تا یەکێکیان پەیوەست بێت"},
                   {"WARP inside WARP, slower but harder to block", "WARP داخل WARP؛ کندتر ولی مسدود کردنش سخت‌تر", "WARP لەناو WARP؛ خاوترە بەڵام بلۆککردنی قورسترە"},
@@ -2082,7 +2112,7 @@ jobs:
                       }
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
-                      if (tries > 0) { shown = 0; target = 0; }
+                      
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);

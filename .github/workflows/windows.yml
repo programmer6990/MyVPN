@@ -148,6 +148,9 @@ jobs:
                   animation.Start();
                   timeout.Tick += (s, e) => TryNext();
                   status.TextChanged += (s, e) => Invalidate();
+                  MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) SlideDown(e.X / zoom, e.Y / zoom); };
+                  MouseMove += (s, e) => SlideMove(e.X / zoom);
+                  MouseUp += (s, e) => SlideUp();
                   MouseClick += (s, e) => Press(e.X / zoom, e.Y / zoom, e.Button == MouseButtons.Right);
                   MouseMove += (s, e) => Cursor = hits.Any(h => h.Click != null && h.Area.Contains(e.X / zoom, e.Y / zoom)) ? Cursors.Hand : Cursors.Default;
                   MouseWheel += (s, e) => { scroll = Math.Max(0, Math.Min(scrollMax, scroll - e.Delta / 2f)); Invalidate(); };
@@ -477,6 +480,7 @@ jobs:
                   Invalidate();
               }
 
+              int warpDrops;
               async void StartWarp()
               {
                   if (!File.Exists(TermsFile))
@@ -539,7 +543,15 @@ jobs:
                           Invalidate();
                           FindExit(run);
                           while (run == warpRun && !process.HasExited) await Task.Delay(2000);
-                          if (run == warpRun) StopWarp("The engine stopped");
+                          if (run != warpRun) return;
+                              if ((DateTime.Now - since).TotalSeconds > 60) warpDrops = 0;
+                              bool again = ++warpDrops <= 3;
+                              StopWarp("The engine stopped");
+                              if (again)
+                              {
+                                  tray.ShowBalloonTip(3000, "Hiwa VPN", T("Reconnecting..."), ToolTipIcon.Warning);
+                                  StartWarp();
+                              }
                           return;
                       }
                       if (run == warpRun)
@@ -558,12 +570,14 @@ jobs:
               {
                   try
                   {
+                      var watch = Stopwatch.StartNew();
                       string json = await Task.Run(() =>
                       {
                           using (var web = new WebClient { Encoding = Encoding.UTF8, Proxy = new WebProxy("127.0.0.1", 1820) })
                               return web.DownloadString("https://ipwho.is/");
                       });
                       if (run != warpRun) return;
+                      ping = ((int)watch.ElapsedMilliseconds).ToString();
                       Func<string, string> get = k => Regex.Match(json, "\"" + k + "\":\\s*\"([^\"]*)\"").Groups[1].Value;
                       float lat, lon;
                       exitCountry = get("country"); exitCity = get("city"); exitIp = get("ip"); mapCode = get("country_code");
@@ -771,7 +785,7 @@ jobs:
                   string name = on ? (exitCountry.Length > 0 ? exitCountry : serverName)
                       : warp ? (Option("psiphon", "") == "on" ? "Psiphon" : "WARP • " + WarpNames[warpProtocol])
                       : choice == null ? T("Smart Location") : choice[0][5];
-                  string delay = on && !warp && ping.Length > 0 && ping.All(char.IsDigit) ? "• " + ping + " ms" : "";
+                  string delay = on && ping.Length > 0 && ping.All(char.IsDigit) ? "• " + ping + " ms" : "";
                   float nameWidth, delayWidth = 0;
                   using (var font = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel))
                   {
@@ -792,7 +806,7 @@ jobs:
                   Tap(pill, () =>
                   {
                       if (!warp) { search = ""; expanded = null; Show(2); }
-                      else { sheetWarp = true; Show(1); PickProtocol(); }
+                      else { sheetWarp = true; Show(1); if (Option("psiphon", "") != "on") PickProtocol(); }
                   });
 
                   // status card
@@ -816,11 +830,11 @@ jobs:
 
                   // slide button
                   var track = new RectangleF(16, 580, 328, 60);
-                  float knob = on ? 314 : busy ? 148 : 46;
+                  float knob = on ? 314 : busy ? 46 + 268 * Math.Max(0, Math.Min(100, shown)) / 100f : 46 + Math.Max(0, drag);
                   using (var path = Round(track, 29.5f))
                   {
                       using (var fill = new SolidBrush(Color.FromArgb(30, 42, 59))) g.FillPath(fill, path);
-                      if (on || busy)
+                      if (on || busy || drag > 0)
                       {
                           var part = g.Save();
                           g.SetClip(path);
@@ -829,8 +843,8 @@ jobs:
                       }
                       using (var edge = new Pen(Color.FromArgb(166, accent), 1.5f)) g.DrawPath(edge, path);
                   }
-                  string words = on ? T("Connected • Tap to stop") : busy ? (int)shown + "% • " + T("Connecting") : T("Tap to connect");
-                  Write(g, words, on ? 152 : busy ? 256 : 206, 610, 13, Color.White, true);
+                  string words = on ? T("Connected • Tap to stop") : busy ? (int)shown + "% • " + T("Connecting") : T("Slide to connect");
+                  if (drag <= 0) Write(g, words, on ? 152 : busy ? (knob > 180 ? 110 : 256) : 206, 610, 13, Color.White, true);
                   Disc(g, knob, 610, 28, Color.FromArgb(50, accent));
                   Disc(g, knob, 610, 25, accent);
                   using (var pen = new Pen(Color.FromArgb(11, 18, 32), 2.6f))
@@ -840,7 +854,29 @@ jobs:
                       else foreach (float x in new[] { knob - 7, knob + 1 })
                           g.DrawLines(pen, new[] { new PointF(x, 604), new PointF(x + 6, 610), new PointF(x, 616) });
                   }
-                  Tap(track, Toggle);
+                  Tap(track, state == 0 ? slideIdle : Toggle);   // idle: only a full drag connects
+              }
+
+              float drag = -1, grab;
+              readonly Action slideIdle = () => { };
+              void SlideDown(float x, float y)
+              {
+                  var hit = hits.LastOrDefault(h => h.Area.Contains(x, y));
+                  if (hit == null || hit.Click != slideIdle || x > hit.Area.X + 66) return;
+                  drag = 0; grab = x; Invalidate();
+              }
+              void SlideMove(float x)
+              {
+                  if (drag < 0) return;
+                  drag = Math.Max(0, Math.Min(268, x - grab)); Invalidate();
+              }
+              void SlideUp()
+              {
+                  if (drag < 0) return;
+                  bool full = drag >= 255;
+                  drag = -1; shown = 0;
+                  if (full && State() == 0) Toggle();
+                  Invalidate();
               }
 
               void HomeTabs(Graphics g, float x, float y, float width)
@@ -1490,8 +1526,9 @@ jobs:
                   new[] {"Servers", "سرورها", "سێرڤەرەکان"},
                   new[] {"General", "عمومی", "گشتی"},
                   new[] {"Psiphon direct", "Psiphon مستقیم", "Psiphon ڕاستەوخۆ"},
-                  new[] {"Tap to connect", "برای اتصال بزن", "بۆ پەیوەستبوون دابگرە"},
+                  new[] {"Slide to connect", "برای اتصال بکش", "بۆ پەیوەستبوون ڕایبکێشە"},
                   new[] {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
+                  new[] {"Reconnecting...", "اتصال قطع شد، دوباره وصل می‌شود…", "پچڕا، دووبارە پەیوەست دەبێتەوە…"},
                   new[] {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   new[] {"Scan mode", "حالت اسکن", "جۆری سکان"},
                   new[] {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},
@@ -1527,7 +1564,6 @@ jobs:
                   new[] {"Ready to Connect", "آماده اتصال", "ئامادەی پەیوەستبوون"},
                   new[] {"IP: Not protected", "IP: محافظت‌نشده", "IP: پارێزراو نییە"},
                   new[] {"Connected • Tap to stop", "متصل • برای قطع کلیک کنید", "پەیوەستە • بۆ پچڕاندن کلیک بکە"},
-                  new[] {"Tap to connect", "برای اتصال کلیک کنید", "بۆ پەیوەستبوون کلیک بکە"},
                   new[] {"Not connected", "وصل نیست", "پەیوەست نییە"},
                   new[] {"Connected", "وصل شد", "پەیوەست بوو"},
                   new[] {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
@@ -1723,7 +1759,7 @@ jobs:
                           wanted = null;
                           choice = null;
                       }
-                      if (next > 1) { shown = 0; target = 0; }  // a new server starts from zero
+                      
                       target = Math.Max(target, 35);
                   }
                   catch (Exception ex) { Stop("Error: " + ex.Message); }
