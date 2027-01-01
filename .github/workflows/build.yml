@@ -103,6 +103,86 @@ jobs:
               <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M13,2l-8,12h6l-1,8l9,-13h-6z"/>
           </vector>
           EOF
+          cat > $S/res/drawable/ic_i_proto.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFB454" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M13,2 L4,14 L11,14 L10,22 L19,10 L12,10 Z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_radar.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF4FD8E8" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3.0,12.0 a9.0,9.0 0 1,0 18.0,0 a9.0,9.0 0 1,0 -18.0,0 M8.0,12.0 a4.0,4.0 0 1,0 8.0,0 a4.0,4.0 0 1,0 -8.0,0 M12,12 L18,6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_mask.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFB18CFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,8 L8,6 L12,8 L16,6 L21,8 L19,16 L15,17 L12,13 L9,17 L5,16 Z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_route.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF26E0A0" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3.5,18.0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M15.5,6.0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M8.5,18 L15,18 L15,12 L9,12 L9,6 L15.5,6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_flag.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF5AA9FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M5,21 L5,4 M5,5 L18,5 L15,9 L18,13 L5,13"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_layers.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF4FD8E8" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3 L21,8 L12,13 L3,8 Z M3,13 L12,18 L21,13"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_dns.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF5AA9FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,4 L20,4 L20,11 L4,11 Z M4,13 L20,13 L20,20 L4,20 Z M7,7.5 L9,7.5 M7,16.5 L9,16.5"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_cut.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFF7A8A" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3.5,7.0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M3.5,17.0 a2.5,2.5 0 1,0 5.0,0 a2.5,2.5 0 1,0 -5.0,0 M8,8.5 L20,18 M8,15.5 L20,6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_server.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF26E0A0" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M9.0,10.0 a3.0,3.0 0 1,0 6.0,0 a3.0,3.0 0 1,0 -6.0,0 M12,21 L6,13 L5,9 L8,4 L12,3 L16,4 L19,9 L18,13 Z"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_user.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF26E0A0" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M5.5,8.0 a3.5,3.5 0 1,0 7.0,0 a3.5,3.5 0 1,0 -7.0,0 M3,20 L5,15 L13,15 L15,20 M18,7 L18,13 M15,10 L21,10"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_copy.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFB454" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M9,9 L20,9 L20,20 L9,20 Z M15,5 L4,5 L4,15 L6,15"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_power.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFFB454" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3 L12,11 M8,6 L5,10 L5,15 L9,20 L15,20 L19,15 L19,10 L16,6"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_lang.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF5AA9FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3,5 L13,5 M8,3 L8,5 M11,5 L8,11 L4,15 M5,8 L11,14 M12,21 L17,10 L22,21 M14,17 L20,17"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_apps.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFB18CFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L20,20 M20,14 L14,20"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_shield.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FFFF7A8A" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3 L19,6 L19,12 L16,18 L12,21 L8,18 L5,12 L5,6 Z M12,8 L12,13 M12,16 L12,16.5"/>
+          </vector>
+          EOF
+          cat > $S/res/drawable/ic_i_update.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+          <path android:strokeColor="#FF26E0A0" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20"/>
+          </vector>
+          EOF
           cat > $S/res/drawable/ic_gear.xml <<'EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
               <path android:strokeColor="#FF8EA2FF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4,7h10M18,7h2M4,17h2M10,17h10M16,5a2,2 0,1 0,0.01 0M8,15a2,2 0,1 0,0.01 0"/>
@@ -751,30 +831,29 @@ jobs:
                   if (warpTab) {
                       SharedPreferences w = getSharedPreferences("warp", MODE_PRIVATE);
                       heading(body, "Connection");
-                      setting(body, sheet, R.drawable.ic_bolt, "WARP protocol", warpModes[w.getInt("protocol", 0)],
+                      setting(body, sheet, R.drawable.ic_i_proto, "WARP protocol", warpModes[w.getInt("protocol", 0)],
                           () -> pickValue("WARP protocol", "protocol_name", warpModes, warpModes, true));
-                      choice(body, sheet, R.drawable.ic_refresh, "Scan mode", "scan",
+                      choice(body, sheet, R.drawable.ic_i_radar, "Scan mode", "scan",
                           new String[]{"", "turbo", "balanced", "thorough", "verified", "ironclad"},
                           new String[]{"Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad"});
-                      choice(body, sheet, R.drawable.ic_data, "Obfuscation", "noize",
+                      choice(body, sheet, R.drawable.ic_i_mask, "Obfuscation", "noize",
                           new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
                           new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
                       heading(body, "Network");
-                      choice(body, sheet, R.drawable.ic_globe, "Psiphon direct", "psiphon", new String[]{"", "on"}, new String[]{"Off", "On"});
-                      choice(body, sheet, R.drawable.ic_bolt, "Fast foreign", "fast", new String[]{"", "on"}, new String[]{"Off", "On"});
-                      choice(body, sheet, R.drawable.ic_globe, "Exit country", "exit",
+                      choice(body, sheet, R.drawable.ic_i_route, "Fast foreign", "fast", new String[]{"", "on"}, new String[]{"Off", "On"});
+                      choice(body, sheet, R.drawable.ic_i_flag, "Exit country", "exit",
                           new String[]{"", "DE", "NL", "GB", "FR", "US", "CA"},
                           new String[]{"Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada"});
-                      choice(body, sheet, R.drawable.ic_globe, "IP version", "ip", new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
-                      choice(body, sheet, R.drawable.ic_globe, "DNS", "dns",
+                      choice(body, sheet, R.drawable.ic_i_layers, "IP version", "ip", new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
+                      choice(body, sheet, R.drawable.ic_i_dns, "DNS", "dns",
                           new String[]{"1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112"},
                           new String[]{"Cloudflare", "Google", "Quad9"});
-                      choice(body, sheet, R.drawable.ic_up, "TLS fragment", "fragment", new String[]{"", "on"}, new String[]{"Auto", "On"});
+                      choice(body, sheet, R.drawable.ic_i_cut, "TLS fragment", "fragment", new String[]{"", "on"}, new String[]{"Auto", "On"});
                       String peer = w.getString("peer", "");
-                      setting(body, sheet, R.drawable.ic_gear, "Server", peer.isEmpty() ? tr("Automatic") : peer, this::editServer);
+                      setting(body, sheet, R.drawable.ic_i_server, "Server", peer.isEmpty() ? tr("Automatic") : peer, this::editServer);
                       heading(body, "Account and log");
-                      setting(body, sheet, R.drawable.ic_clock, "New WARP account", "", this::resetAccount);
-                      setting(body, sheet, R.drawable.ic_chart, "Copy log", "", () -> {
+                      setting(body, sheet, R.drawable.ic_i_user, "New WARP account", "", this::resetAccount);
+                      setting(body, sheet, R.drawable.ic_i_copy, "Copy log", "", () -> {
                           ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
                           settings(true);
                       });
@@ -783,14 +862,14 @@ jobs:
                       heading(body, "Servers");
                       setting(body, sheet, R.drawable.ic_star, "Favorites", "", this::showFavorites);
                       setting(body, sheet, R.drawable.ic_clock, "Recent", "", this::showRecent);
-                      setting(body, sheet, R.drawable.ic_refresh, "Update", "", () -> { load(); checkUpdate(); });
-                      setting(body, sheet, R.drawable.ic_bolt, "Auto connect", tr(auto ? "On" : "Off"),
+                      setting(body, sheet, R.drawable.ic_i_update, "Update", "", () -> { load(); checkUpdate(); });
+                      setting(body, sheet, R.drawable.ic_i_power, "Auto connect", tr(auto ? "On" : "Off"),
                           () -> { prefs.edit().putBoolean("auto", !auto).apply(); settings(false); });
                   }
                   heading(body, "General");
-                  setting(body, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], this::chooseLanguage);
-                  setting(body, sheet, R.drawable.ic_data, "Skip apps", String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), this::excludeApps);
-                  setting(body, sheet, R.drawable.ic_up, "Kill Switch", "", this::killSwitch);
+                  setting(body, sheet, R.drawable.ic_i_lang, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], this::chooseLanguage);
+                  setting(body, sheet, R.drawable.ic_i_apps, "Skip apps", String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), this::excludeApps);
+                  setting(body, sheet, R.drawable.ic_i_shield, "Kill Switch", "", this::killSwitch);
                   setting(body, sheet, R.drawable.ic_chart, "Statistics", "", this::statistics);
                   text(body, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
               }
@@ -1158,7 +1237,8 @@ jobs:
                   exitAddress.setText(two("IP", on ? (exitIp.isEmpty() ? current : exitIp) : "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022"));
                   if (warpMode()) {
                       show(flag, "", R.drawable.ic_bolt);
-                      location.setText(two(warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)], tr("WARP protocol")));
+                      location.setText(psiphon() ? two("Psiphon", tr("Exit country") + ": " + getSharedPreferences("warp", MODE_PRIVATE).getString("exit", "").replaceAll("^$", tr("Automatic")))
+                          : two(warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)], tr("WARP protocol")));
                   }
               }
 
@@ -1294,25 +1374,34 @@ jobs:
                   LinearLayout bar = new LinearLayout(this);
                   bar.setBackground(panel(20));
                   bar.setPadding(dp(3), dp(3), dp(3), dp(3));
-                  LinearLayout.LayoutParams lp = box(dp(220), dp(36), 6, 0);
+                  LinearLayout.LayoutParams lp = box(dp(300), dp(36), 6, 0);
                   lp.gravity = Gravity.CENTER_HORIZONTAL;
                   page.addView(bar, lp);
                   tabOpen = label(bar, "OpenVPN", 13, 1);
                   tabWarp = label(bar, "WARP", 13, 1);
-                  for (TextView t : new TextView[]{tabOpen, tabWarp}) t.getLayoutParams().height = -1;
-                  tabOpen.setOnClickListener(v -> chooseEngine(false));
-                  tabWarp.setOnClickListener(v -> chooseEngine(true));
+                  tabPsi = label(bar, "Psiphon", 13, 1);
+                  for (TextView t : new TextView[]{tabOpen, tabWarp, tabPsi}) t.getLayoutParams().height = -1;
+                  tabOpen.setOnClickListener(v -> chooseTab(0));
+                  tabWarp.setOnClickListener(v -> chooseTab(1));
+                  tabPsi.setOnClickListener(v -> chooseTab(2));
                   paintTabs();
               }
 
-              void paintTabs() {
-                  TextView on = warpMode() ? tabWarp : tabOpen, off = warpMode() ? tabOpen : tabWarp;
-                  on.setBackground(shape(17, 0xFF26E0A0, 0xFF26E0A0));
-                  on.setTextColor(0xFF04291B);
-                  off.setBackground(null);
-                  off.setTextColor(0xFF8A94A8);
+              TextView tabPsi;
+              boolean psiphon() { return getSharedPreferences("warp", MODE_PRIVATE).getString("psiphon", "").equals("on"); }
+              void chooseTab(int tab) {
+                  if (active || WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }
+                  getSharedPreferences("warp", MODE_PRIVATE).edit().putString("psiphon", tab == 2 ? "on" : "").apply();
+                  if ((tab > 0) != warpMode()) chooseEngine(tab > 0);
+                  else { paintTabs(); cards(); }
               }
-
+              void paintTabs() {
+                  TextView on = !warpMode() ? tabOpen : psiphon() ? tabPsi : tabWarp;
+                  for (TextView t : new TextView[]{tabOpen, tabWarp, tabPsi}) {
+                      t.setBackground(t == on ? shape(17, 0xFF26E0A0, 0xFF26E0A0) : null);
+                      t.setTextColor(t == on ? 0xFF04291B : 0xFF8A94A8);
+                  }
+              }
               void chooseEngine(boolean warp) {
                   if (warp == warpMode()) return;
                   if (active || WarpService.state != 0) { Toast.makeText(this, tr("Disconnect first"), Toast.LENGTH_SHORT).show(); return; }

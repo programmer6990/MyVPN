@@ -709,31 +709,25 @@ jobs:
                       Disc(g, l + 4, 35, 3, BackColor); g.DrawEllipse(pen, l + 1, 32, 6, 6);
                   }
                   Tap(gear, () => { sheetWarp = warp; Show(1); });
-                  Tabs(g, 70, 54, 220, warp, ChooseEngine);
+                  HomeTabs(g, 30, 54, 300);
 
                   const float cy = 184;
-                  Ring(g, 180, cy, 88, Color.FromArgb(36, accent), 1);
-                  Ring(g, 180, cy, 76, Color.FromArgb(58, accent), 1);
-                  if (on) Glow(g, new RectangleF(98, cy - 70, 164, 164), Green, 190);
-                  Ring(g, 180, cy, 66, Color.FromArgb(22, Color.White), 5);
-                  if (on) Ring(g, 180, cy, 66, Green, 5);
-                  if (busy) Ring(g, 180, cy, 66, Amber, 5, shown * 3.6f);
-                  var face = new RectangleF(126, cy - 54, 108, 108);
-                  using (var fill = new System.Drawing.Drawing2D.LinearGradientBrush(face,
-                      on ? Color.FromArgb(76, 240, 180) : Color.FromArgb(37, 45, 61),
-                      on ? Color.FromArgb(20, 184, 126) : Color.FromArgb(18, 23, 34), 90f))
-                      g.FillEllipse(fill, face);
-                  Ring(g, 180, cy, 54, Color.FromArgb(40, Color.White), 1);
-                  if (busy) Write(g, (int)shown + "%", 180, cy, 32, Color.White, true);
-                  else
-                      using (var pen = new Pen(on ? Color.FromArgb(4, 41, 27) : Color.White, 4.5f))
-                      {
-                          pen.StartCap = pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
-                          g.DrawArc(pen, 162, cy - 17, 36, 36, -55, 290);
-                          g.DrawLine(pen, 180, cy - 23, 180, cy - 2);
-                      }
-                  Tap(new RectangleF(114, cy - 66, 132, 132), Toggle);
-
+                  var track = new RectangleF(50, cy - 36, 260, 72);
+                  if (on) Glow(g, new RectangleF(70, cy - 70, 220, 140), Green, 110);
+                  using (var path = Round(track, 36))
+                  using (var fill = new SolidBrush(Color.FromArgb(24, 31, 49)))
+                  using (var edge = new Pen(Color.FromArgb(90, accent), 1.5f))
+                  { g.FillPath(fill, path); g.DrawPath(edge, path); }
+                  float knob = on ? 274 : busy ? 86 + 188 * Math.Min(shown, 100) / 100f : 86;
+                  Write(g, T(on ? "Disconnect" : busy ? (int)shown + "%" : "Tap to connect"), on ? 150 : 210, cy, 16, Grey, true);
+                  Disc(g, knob, cy, 30, on || busy ? accent : Green);
+                  using (var pen = new Pen(Color.FromArgb(4, 41, 27), 3.5f))
+                  {
+                      pen.StartCap = pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                      g.DrawArc(pen, knob - 11, cy - 10, 22, 22, -55, 290);
+                      g.DrawLine(pen, knob, cy - 15, knob, cy - 1);
+                  }
+                  Tap(track, Toggle);
                   string message = status.Text.Split(new[] { '\n' })[0];
                   Write(g, T(on ? "Connected" : busy ? "Connecting" : "Not connected"), 180, 286, 23, state == 0 ? Color.White : accent, true);
                   Write(g, on ? (DateTime.Now - since).ToString(@"hh\:mm\:ss")
@@ -815,6 +809,28 @@ jobs:
                   off = PointF.Empty;
               }
 
+              void HomeTabs(Graphics g, float x, float y, float width)
+              {
+                  int on = !warp ? 0 : Option("psiphon", "") == "on" ? 2 : 1;
+                  float part = width / 3;
+                  Panel(g, new RectangleF(x, y, width, 34), Color.FromArgb(29, 37, 58), Color.FromArgb(18, 24, 40));
+                  using (var path = Round(new RectangleF(x + part * on + 3, y + 3, part - 6, 28), 14))
+                  using (var fill = new SolidBrush(Green)) g.FillPath(fill, path);
+                  var names = new[] { "OpenVPN", "WARP", "Psiphon" };
+                  for (int i = 0; i < 3; i++)
+                  {
+                      int tab = i;
+                      Write(g, names[i], x + part * (i + 0.5f), y + 17, 13, on == i ? Color.FromArgb(4, 41, 27) : Grey, true);
+                      Tap(new RectangleF(x + part * i, y, part, 34), () =>
+                      {
+                          if (State() != 0) { MessageBox.Show(T("Disconnect first"), "Hiwa VPN"); return; }
+                          SetOption("psiphon", tab == 2 ? "on" : "");
+                          ChooseEngine(tab > 0);
+                          Invalidate();
+                      });
+                  }
+              }
+              
               void Tabs(Graphics g, float x, float y, float width, bool second, Action<bool> choose)
               {
                   float half = width / 2;
@@ -835,8 +851,49 @@ jobs:
                           : new[] { new PointF(cx - 3 * side, y - 6), new PointF(cx + 3 * side, y), new PointF(cx - 3 * side, y + 6) });
               }
 
+              static readonly Dictionary<string, string[]> Art = new Dictionary<string, string[]> {
+                  { "i_proto", new[] { "FFB454", "M13,2 L4,14 L11,14 L10,22 L19,10 L12,10 Z" } },
+                  { "i_radar", new[] { "4FD8E8", "o12,12,9 o12,12,4 M12,12 L18,6" } },
+                  { "i_mask", new[] { "B18CFF", "M3,8 L8,6 L12,8 L16,6 L21,8 L19,16 L15,17 L12,13 L9,17 L5,16 Z" } },
+                  { "i_route", new[] { "26E0A0", "o6,18,2.5 o18,6,2.5 M8.5,18 L15,18 L15,12 L9,12 L9,6 L15.5,6" } },
+                  { "i_flag", new[] { "5AA9FF", "M5,21 L5,4 M5,5 L18,5 L15,9 L18,13 L5,13" } },
+                  { "i_layers", new[] { "4FD8E8", "M12,3 L21,8 L12,13 L3,8 Z M3,13 L12,18 L21,13" } },
+                  { "i_dns", new[] { "5AA9FF", "M4,4 L20,4 L20,11 L4,11 Z M4,13 L20,13 L20,20 L4,20 Z M7,7.5 L9,7.5 M7,16.5 L9,16.5" } },
+                  { "i_cut", new[] { "FF7A8A", "o6,7,2.5 o6,17,2.5 M8,8.5 L20,18 M8,15.5 L20,6" } },
+                  { "i_server", new[] { "26E0A0", "o12,10,3 M12,21 L6,13 L5,9 L8,4 L12,3 L16,4 L19,9 L18,13 Z" } },
+                  { "i_user", new[] { "26E0A0", "o9,8,3.5 M3,20 L5,15 L13,15 L15,20 M18,7 L18,13 M15,10 L21,10" } },
+                  { "i_copy", new[] { "FFB454", "M9,9 L20,9 L20,20 L9,20 Z M15,5 L4,5 L4,15 L6,15" } },
+                  { "i_power", new[] { "FFB454", "M12,3 L12,11 M8,6 L5,10 L5,15 L9,20 L15,20 L19,15 L19,10 L16,6" } },
+                  { "i_lang", new[] { "5AA9FF", "M3,5 L13,5 M8,3 L8,5 M11,5 L8,11 L4,15 M5,8 L11,14 M12,21 L17,10 L22,21 M14,17 L20,17" } },
+                  { "i_apps", new[] { "B18CFF", "M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L20,20 M20,14 L14,20" } },
+                  { "i_shield", new[] { "FF7A8A", "M12,3 L19,6 L19,12 L16,18 L12,21 L8,18 L5,12 L5,6 Z M12,8 L12,13 M12,16 L12,16.5" } },
+                  { "i_update", new[] { "26E0A0", "M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20" } },
+              };
+              static bool DrawArt(Graphics g, string kind, float x, float y)
+              {
+                  string[] art;
+                  if (!Art.TryGetValue(kind, out art)) return false;
+                  using (var p = new Pen(ColorTranslator.FromHtml("#" + art[0]), 1.7f))
+                  {
+                      p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                      var line = new List<PointF>();
+                      Action flush = () => { if (line.Count > 1) g.DrawLines(p, line.ToArray()); line = new List<PointF>(); };
+                      foreach (var word in art[1].Split(' '))
+                      {
+                          if (word == "Z") { line.Add(line[0]); continue; }
+                          var n = word.Substring(1).Split(',').Select(v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                          if (word[0] != 'L') flush();
+                          if (word[0] == 'o') g.DrawEllipse(p, x - 12 + n[0] - n[2], y - 12 + n[1] - n[2], n[2] * 2, n[2] * 2);
+                          else line.Add(new PointF(x - 12 + n[0], y - 12 + n[1]));
+                      }
+                      flush();
+                  }
+                  return true;
+              }
+              
               static void Icon2(Graphics g, string kind, float x, float y)
               {
+                  if (DrawArt(g, kind, x, y)) return;
                   using (var p = new Pen(Color.FromArgb(142, 162, 255), 1.7f))
                   {
                       p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
@@ -908,20 +965,19 @@ jobs:
                   if (sheetWarp)
                   {
                       y = Heading(g, y, "Connection");
-                      y = Item(g, y, "bolt", "WARP protocol", WarpNames[warpProtocol], PickProtocol);
-                      y = Choice(g, y, "refresh", "Scan mode", "scan", new[] { "", "turbo", "balanced", "thorough", "verified", "ironclad" }, new[] { "Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad" });
-                      y = Choice(g, y, "data", "Obfuscation", "noize", new[] { "", "off", "light", "firewall", "balanced", "gfw", "aggressive" }, new[] { "Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive" });
+                      y = Item(g, y, "i_proto", "WARP protocol", WarpNames[warpProtocol], PickProtocol);
+                      y = Choice(g, y, "i_radar", "Scan mode", "scan", new[] { "", "turbo", "balanced", "thorough", "verified", "ironclad" }, new[] { "Auto", "Turbo", "Balanced", "Thorough", "Verified", "Ironclad" });
+                      y = Choice(g, y, "i_mask", "Obfuscation", "noize", new[] { "", "off", "light", "firewall", "balanced", "gfw", "aggressive" }, new[] { "Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive" });
                       y = Heading(g, y, "Network");
-                      y = Choice(g, y, "globe", "Psiphon direct", "psiphon", new[] { "", "on" }, new[] { "Off", "On" });
-                      y = Choice(g, y, "bolt", "Fast foreign", "fast", new[] { "", "on" }, new[] { "Off", "On" });
-                      y = Choice(g, y, "globe", "Exit country", "exit", new[] { "", "DE", "NL", "GB", "FR", "US", "CA" }, new[] { "Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada" });
-                      y = Choice(g, y, "globe", "IP version", "ip", new[] { "-4", "-6", "--dual" }, new[] { "IPv4", "IPv6", "IPv4 + IPv6" });
-                      y = Choice(g, y, "globe", "DNS", "dns", new[] { "1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112" }, new[] { "Cloudflare", "Google", "Quad9" });
-                      y = Choice(g, y, "bolt", "TLS fragment", "fragment", new[] { "", "on" }, new[] { "Auto", "On" });
-                      y = Item(g, y, "gear", "Server", Option("peer", T("Automatic")), EditServer);
+                      y = Choice(g, y, "i_route", "Fast foreign", "fast", new[] { "", "on" }, new[] { "Off", "On" });
+                      y = Choice(g, y, "i_flag", "Exit country", "exit", new[] { "", "DE", "NL", "GB", "FR", "US", "CA" }, new[] { "Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada" });
+                      y = Choice(g, y, "i_layers", "IP version", "ip", new[] { "-4", "-6", "--dual" }, new[] { "IPv4", "IPv6", "IPv4 + IPv6" });
+                      y = Choice(g, y, "i_dns", "DNS", "dns", new[] { "1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112" }, new[] { "Cloudflare", "Google", "Quad9" });
+                      y = Choice(g, y, "i_cut", "TLS fragment", "fragment", new[] { "", "on" }, new[] { "Auto", "On" });
+                      y = Item(g, y, "i_server", "Server", Option("peer", T("Automatic")), EditServer);
                       y = Heading(g, y, "Account and log");
-                      y = Item(g, y, "clock", "New WARP account", "", ResetAccount);
-                      y = Item(g, y, "chart", "Copy log", "", () => { string text; lock (warpLog) text = warpLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
+                      y = Item(g, y, "i_user", "New WARP account", "", ResetAccount);
+                      y = Item(g, y, "i_copy", "Copy log", "", () => { string text; lock (warpLog) text = warpLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
                   }
                   else
                   {
@@ -938,14 +994,14 @@ jobs:
                           if (names.Length == 0) MessageBox.Show("-", "Hiwa VPN");
                           else Pick("Recent", names, -1, i => { Show(0); ConnectTo(servers.Where(p => p[5] == names[i]).ToList()); });
                       });
-                      y = Item(g, y, "refresh", "Update", "", async () => { Show(0); await LoadServers(); });
-                      y = Item(g, y, "chart", "Copy log", "", () => { string text; lock (openLog) text = openLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
+                      y = Item(g, y, "i_update", "Update", "", async () => { Show(0); await LoadServers(); });
+                      y = Item(g, y, "i_copy", "Copy log", "", () => { string text; lock (openLog) text = openLog.ToString(); if (text.Length > 0) Clipboard.SetText(text); });
                       bool auto = File.Exists(AutoFile);
-                      y = Item(g, y, "bolt", "Auto connect", T(auto ? "On" : "Off"), () => { if (auto) File.Delete(AutoFile); else File.WriteAllText(AutoFile, "1"); });
+                      y = Item(g, y, "i_power", "Auto connect", T(auto ? "On" : "Off"), () => { if (auto) File.Delete(AutoFile); else File.WriteAllText(AutoFile, "1"); });
                   }
                   y = Heading(g, y, "General");
                   string[] languages = { "English", "فارسی", "کوردی" };
-                  y = Item(g, y, "globe", "Language", languages[lang], () => Pick("Language", languages, lang, i => { lang = i; File.WriteAllText(LangFile, i.ToString()); }));
+                  y = Item(g, y, "i_lang", "Language", languages[lang], () => Pick("Language", languages, lang, i => { lang = i; File.WriteAllText(LangFile, i.ToString()); }));
                   y = Item(g, y, "chart", "Statistics", "", () => MessageBox.Show(string.Format("{0}: {1}\n{2}: {3:0.0} MB", T("Time connected"),
                       State() == 2 ? (DateTime.Now - since).ToString(@"hh\:mm\:ss") : "00:00:00", T("Total used"), used), "Hiwa VPN"));
                   g.Restore(state);
@@ -1419,6 +1475,7 @@ jobs:
                   new[] {"Servers", "سرورها", "سێرڤەرەکان"},
                   new[] {"General", "عمومی", "گشتی"},
                   new[] {"Psiphon direct", "Psiphon مستقیم", "Psiphon ڕاستەوخۆ"},
+                  new[] {"Tap to connect", "برای اتصال بزن", "بۆ پەیوەستبوون دابگرە"},
                   new[] {"Fast foreign", "خارجی سریع (بدون Psiphon)", "دەرەکی خێرا (بێ Psiphon)"},
                   new[] {"Exit country", "کشور خروجی (IP خارجی)", "وڵاتی دەرچوون (IP دەرەکی)"},
                   new[] {"Scan mode", "حالت اسکن", "جۆری سکان"},
