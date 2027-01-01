@@ -424,7 +424,7 @@ jobs:
               public void onDestroy() { if (state != 0) stop(""); super.onDestroy(); }
           }
           EOF
-          cat > $S/java/my/vpn/MainActivity.java <<'EOF'
+                    cat > $S/java/my/vpn/MainActivity.java <<'EOF'
           package my.vpn;
 
           import android.app.*;
@@ -445,40 +445,26 @@ jobs:
 
           public class MainActivity extends Activity {
               IOpenVPNServiceInternal engine;
-              TextView status, location;
-              TextView dl, ul, total, autoText;
-              ImageView flag;
-              TextView sub, exitPlace, exitAddress;
-              ImageView exitFlag;
-              View aura;
+              TextView status, location, dl, ul, total, sub, exitPlace, exitAddress;
+              ImageView flag, exitFlag;
+              View aura, sliderView, backdrop;
               Bitmap grid;
               String exitCountry = "", exitCity = "", exitIp = "", server = "";
-              float destX, destY;
+              float destX, destY, dragX = 0f;
+              boolean dragging = false;
               int color = 0xFF6C8CFF;
-              View dot;
               Map<String, List<String[]>> servers = new TreeMap<>();
               SharedPreferences prefs;
-              String selected;
-              boolean active;
-              int attempt = 0, tries = 0;
-              boolean wanted, loading, toggleAsked, autoDone, updateShown;
-                  long lastBytes, lastTime, used;
-              int waits;
-              View ring, backdrop;
-              int state;
+              String selected, preferred, connectedTo = "", current = "", mapCode = "";
+              boolean active, wanted, loading, toggleAsked, autoDone, updateShown;
+              int attempt = 0, tries = 0, waits, state, generation, retries;
               float shown, target;
-              long since;
+              long since, updated, warpBytes, warpSince;
               List<String> codes;
               List<Path> shapes;
               Map<String, RectF> mainland;
-              String mapCode = "";
               List<String[]> queue;
-              String current;
-              int generation;
-              long updated;
-              int retries;
               final Runnable reload = () -> load();
-              String preferred, connectedTo = "";
               final Handler handler = new Handler(Looper.getMainLooper());
               final Runnable failover = () -> {
                   if (!wanted) return;
@@ -490,21 +476,30 @@ jobs:
               };
 
               final VpnStatus.StateListener listener = new VpnStatus.StateListener() {
-                  public void updateState(String state, String log, int res, ConnectionStatus level, Intent intent) {
+                  public void updateState(String s, String log, int res, ConnectionStatus level, Intent intent) {
                       runOnUiThread(() -> {
                           if (warpMode()) {
-                              if (!state.equals("CONNECTED") || WarpService.state != 0) return;
+                              if (!s.equals("CONNECTED") || WarpService.state != 0) return;
                               prefs.edit().putBoolean("warp", false).apply();
                               paintTabs();
                           }
-                          if (state.equals("WAIT") || state.equals("RESOLVE") || state.equals("TCP_CONNECT")) target = Math.max(target, 45);
-                      if (state.equals("AUTH")) target = Math.max(target, 60);
-                      if (state.equals("GET_CONFIG")) target = Math.max(target, 75);
-                      if (state.equals("ASSIGN_IP") || state.equals("ADD_ROUTES")) target = Math.max(target, 90);
-                      if (state.equals("CONNECTED")) { handler.removeCallbacks(failover); tries = 0; if (current != null) prefs.edit().putString("last", current).apply(); paint(2, "Connected\n" + connectedTo); if (mapCode.isEmpty()) mapCode = prefs.getString("map", ""); else prefs.edit().putString("map", mapCode).apply(); backdrop.invalidate(); where(); if (System.currentTimeMillis() - updated > 5 * 60000) load(); }
-                      else if (wanted && (state.equals("NOPROCESS") || state.equals("EXITING") || state.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
-                          else if (state.equals("NOPROCESS") || state.equals("EXITING")) paint(0, "Not connected");
-                          else if (state.equals("AUTH_FAILED")) paint(0, "Connection failed");
+                          if (s.equals("WAIT") || s.equals("RESOLVE") || s.equals("TCP_CONNECT")) target = Math.max(target, 45);
+                          if (s.equals("AUTH")) target = Math.max(target, 60);
+                          if (s.equals("GET_CONFIG")) target = Math.max(target, 75);
+                          if (s.equals("ASSIGN_IP") || s.equals("ADD_ROUTES")) target = Math.max(target, 90);
+                          if (s.equals("CONNECTED")) {
+                              handler.removeCallbacks(failover);
+                              tries = 0;
+                              if (current != null) prefs.edit().putString("last", current).apply();
+                              paint(2, "Connected\n" + connectedTo);
+                              if (mapCode.isEmpty()) mapCode = prefs.getString("map", "");
+                              else prefs.edit().putString("map", mapCode).apply();
+                              backdrop.invalidate();
+                              where();
+                              if (System.currentTimeMillis() - updated > 5 * 60000) load();
+                          } else if (wanted && (s.equals("NOPROCESS") || s.equals("EXITING") || s.equals("AUTH_FAILED"))) paint(1, "Trying next server...");
+                          else if (s.equals("NOPROCESS") || s.equals("EXITING")) paint(0, "Not connected");
+                          else if (s.equals("AUTH_FAILED")) paint(0, "Connection failed");
                           else paint(1, "Connecting...");
                       });
                   }
@@ -539,7 +534,6 @@ jobs:
                   if (engine != null) engine.stopVPN(false);
               }
 
-              // Apps picked here use the normal connection, outside the VPN.
               void excludeApps() {
                   android.content.pm.PackageManager pm = getPackageManager();
                   Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -565,8 +559,7 @@ jobs:
                           return row;
                       }
                   });
-                  for (int i = 0; i < found.size(); i++)
-                      list.setItemChecked(i, picked.contains(found.get(i).activityInfo.packageName));
+                  for (int i = 0; i < found.size(); i++) list.setItemChecked(i, picked.contains(found.get(i).activityInfo.packageName));
                   list.setOnItemClickListener((parent, view, i, id) -> {
                       String app = found.get(i).activityInfo.packageName;
                       if (list.isItemChecked(i)) picked.add(app); else picked.remove(app);
@@ -580,6 +573,7 @@ jobs:
               }
 
               int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+              float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
               GradientDrawable shape(int radius, int... colors) {
                   GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
@@ -587,14 +581,25 @@ jobs:
                   return g;
               }
 
-              TextView text(ViewGroup parent, String value, int size, int color) {
-                  TextView t = new TextView(this);
-                  t.setText(value);
-                  t.setTextSize(size);
-                  t.setTextColor(color);
-                  t.setGravity(Gravity.CENTER);
-                  parent.addView(t, new LinearLayout.LayoutParams(-1, -2));
-                  return t;
+              android.graphics.drawable.Drawable panel(int radius) {
+                  GradientDrawable g = shape(radius, 0xCC151C2C, 0xCC101624);
+                  g.setStroke(dp(1), 0x26FFFFFF);
+                  return g;
+              }
+
+              boolean rtl() { return prefs.getInt("lang", 0) > 0; }
+              int direction() { return rtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR; }
+
+              void icon(TextView t, int id, boolean top) {
+                  t.setCompoundDrawablesRelativeWithIntrinsicBounds(top ? 0 : id, top ? id : 0, 0, 0);
+                  t.setCompoundDrawablePadding(dp(top ? 4 : 8));
+              }
+
+              CharSequence two(String first, String second) {
+                  android.text.SpannableString text = new android.text.SpannableString(first + "\n" + second);
+                  text.setSpan(new android.text.style.RelativeSizeSpan(0.78f), first.length(), text.length(), 0);
+                  text.setSpan(new android.text.style.ForegroundColorSpan(0xFF8B94AB), first.length(), text.length(), 0);
+                  return text;
               }
 
               LinearLayout.LayoutParams box(int w, int h, int top, int side) {
@@ -611,50 +616,14 @@ jobs:
                   return l;
               }
 
-              TextView card(ViewGroup parent, LinearLayout.LayoutParams lp) {
+              TextView text(ViewGroup parent, String value, int size, int color) {
                   TextView t = new TextView(this);
-                  t.setTextColor(Color.WHITE);
-                  t.setTextSize(16);
-                  t.setPadding(dp(18), dp(16), dp(18), dp(16));
-                  t.setBackground(shape(22, 0xFF17171F, 0xFF101016));
-                  t.setElevation(dp(6));
-                  parent.addView(t, lp);
+                  t.setText(value);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  parent.addView(t, new LinearLayout.LayoutParams(-1, -2));
                   return t;
-              }
-
-
-              android.graphics.drawable.Drawable panel(int radius) {
-                  GradientDrawable g = shape(radius, 0xFF171D2E, 0xFF121726);
-                  g.setStroke(dp(1), 0x1AFFFFFF);
-                  return g;
-              }
-
-              // Persian and Kurdish read from right to left, so the whole layout is mirrored for them.
-              boolean rtl() { return prefs.getInt("lang", 0) > 0; }
-
-              int direction() { return rtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR; }
-
-              void icon(TextView t, int id, boolean top) {
-                  t.setCompoundDrawablesRelativeWithIntrinsicBounds(top ? 0 : id, top ? id : 0, 0, 0);
-                  t.setCompoundDrawablePadding(dp(top ? 4 : 8));
-              }
-
-              // A large first line with a small grey second line.
-              CharSequence two(String first, String second) {
-                  android.text.SpannableString text = new android.text.SpannableString(first + "\n" + second);
-                  text.setSpan(new android.text.style.RelativeSizeSpan(0.78f), first.length(), text.length(), 0);
-                  text.setSpan(new android.text.style.ForegroundColorSpan(0xFF8B94AB), first.length(), text.length(), 0);
-                  return text;
-              }
-
-              LinearLayout bar(ViewGroup parent, int top) {
-                  LinearLayout l = new LinearLayout(this);
-                  l.setGravity(Gravity.CENTER_VERTICAL);
-                  l.setBackground(panel(18));
-                  l.setElevation(dp(8));
-                  l.setPadding(dp(14), dp(12), dp(14), dp(12));
-                  parent.addView(l, box(-1, -2, top, 14));
-                  return l;
               }
 
               TextView label(LinearLayout row, String value, int size, float weight) {
@@ -667,9 +636,42 @@ jobs:
                   return t;
               }
 
+              LinearLayout bar(ViewGroup parent, int top) {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setGravity(Gravity.CENTER_VERTICAL);
+                  l.setBackground(panel(18));
+                  l.setElevation(dp(8));
+                  l.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  parent.addView(l, box(-1, -2, top, 14));
+                  return l;
+              }
 
+              AlertDialog.Builder dialog(String title) {
+                  return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(tr(title));
+              }
 
-              // A list of languages, each with its own switch.
+              AlertDialog errorBox;
+              void showError(String message) {
+                  wanted = false;
+                  handler.removeCallbacks(failover);
+                  if (isFinishing() || (errorBox != null && errorBox.isShowing())) return;
+                  String text = tr(message);
+                  AlertDialog.Builder box = dialog("Connection failed").setMessage(text)
+                      .setPositiveButton("OK", (d, i) -> {
+                          if (warpMode()) { toggleWarp(); return; }
+                          queue = null; tries = 0; attempt = 0;
+                          handler.postDelayed(this::connect, 500);
+                      })
+                      .setNegativeButton(tr("Cancel"), null);
+                  errorBox = box.show();
+              }
+
+              void killSwitch() {
+                  dialog("Kill Switch").setMessage(tr("Turn on Always-on VPN and Block connections without VPN for Hiwa VPN."))
+                      .setPositiveButton(tr("Open settings"), (d, i) -> startActivity(new Intent("android.settings.VPN_SETTINGS")))
+                      .show();
+              }
+
               void chooseLanguage() {
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
@@ -703,54 +705,7 @@ jobs:
                   window.setLayout(-1, -2);
               }
 
-              AlertDialog.Builder dialog(String title) {
-                  return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(tr(title));
-              }
-
-              AlertDialog errorBox;
-
-              // One window for connection errors: OK tries again.
-              void showError(String message) {
-                  wanted = false;
-                  handler.removeCallbacks(failover);
-                  if (isFinishing() || (errorBox != null && errorBox.isShowing())) return;
-                  String text = tr(message);
-                  if (message.contains("process is bad"))
-                      text = tr("Android blocked the VPN process. Open app settings, tap Force stop, allow Autostart, then open the app again.") + processExit();
-                  AlertDialog.Builder box = dialog("Connection failed").setMessage(text)
-                      .setPositiveButton("OK", (d, i) -> {
-                          if (warpMode()) { toggleWarp(); return; }
-                          queue = null;
-                          tries = 0;
-                          attempt = 0;
-                          handler.postDelayed(() -> connect(), 500);
-                      })
-                      .setNegativeButton(tr("Cancel"), null);
-                  if (message.contains("process is bad"))
-                      box.setNeutralButton(tr("App settings"), (d, i) -> startActivity(new Intent(
-                          "android.settings.APPLICATION_DETAILS_SETTINGS", android.net.Uri.parse("package:" + getPackageName()))));
-                  errorBox = box.show();
-              }
-
-              // Why Android says the VPN process last stopped (Android 11 and later).
-              String processExit() {
-                  if (android.os.Build.VERSION.SDK_INT < 30) return "";
-                  android.app.ActivityManager manager = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-                  for (android.app.ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(null, 0, 10))
-                      if (info.getProcessName().endsWith(":openvpn"))
-                          return "\n\nReason " + info.getReason() + ": " + info.getDescription();
-                  return "";
-              }
-
-              void killSwitch() {
-                  dialog("Kill Switch").setMessage(tr("Turn on Always-on VPN and Block connections without VPN for Hiwa VPN."))
-                      .setPositiveButton(tr("Open settings"), (d, i) -> startActivity(new Intent("android.settings.VPN_SETTINGS")))
-                      .show();
-              }
-
-              // Settings in two tabs, one for each engine, with shared options below.
               void settings() { settings(warpMode()); }
-
               void settings(boolean warpTab) {
                   Dialog sheet = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
                   LinearLayout box = new LinearLayout(this);
@@ -805,44 +760,38 @@ jobs:
                           new String[]{"", "off", "light", "firewall", "balanced", "gfw", "aggressive"},
                           new String[]{"Auto", "Off", "Light", "Firewall", "Balanced", "GFW", "Aggressive"});
                       heading(body, "Network");
-                      choice(body, sheet, R.drawable.ic_globe, "Psiphon direct", "psiphon",
-                          new String[]{"", "on"}, new String[]{"Off", "On"});
-                      choice(body, sheet, R.drawable.ic_bolt, "Fast foreign", "fast",
-                          new String[]{"", "on"}, new String[]{"Off", "On"});
+                      choice(body, sheet, R.drawable.ic_globe, "Psiphon direct", "psiphon", new String[]{"", "on"}, new String[]{"Off", "On"});
+                      choice(body, sheet, R.drawable.ic_bolt, "Fast foreign", "fast", new String[]{"", "on"}, new String[]{"Off", "On"});
                       choice(body, sheet, R.drawable.ic_globe, "Exit country", "exit",
                           new String[]{"", "DE", "NL", "GB", "FR", "US", "CA"},
                           new String[]{"Off", "Germany", "Netherlands", "United Kingdom", "France", "United States", "Canada"});
-                      choice(body, sheet, R.drawable.ic_globe, "IP version", "ip",
-                          new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
+                      choice(body, sheet, R.drawable.ic_globe, "IP version", "ip", new String[]{"-4", "-6", "--dual"}, new String[]{"IPv4", "IPv6", "IPv4 + IPv6"});
                       choice(body, sheet, R.drawable.ic_globe, "DNS", "dns",
                           new String[]{"1.1.1.1,1.0.0.1", "8.8.8.8,8.8.4.4", "9.9.9.9,149.112.112.112"},
                           new String[]{"Cloudflare", "Google", "Quad9"});
-                      choice(body, sheet, R.drawable.ic_up, "TLS fragment", "fragment",
-                          new String[]{"", "on"}, new String[]{"Auto", "On"});
+                      choice(body, sheet, R.drawable.ic_up, "TLS fragment", "fragment", new String[]{"", "on"}, new String[]{"Auto", "On"});
                       String peer = w.getString("peer", "");
-                      setting(body, sheet, R.drawable.ic_gear, "Server", peer.isEmpty() ? tr("Automatic") : peer, () -> editServer());
+                      setting(body, sheet, R.drawable.ic_gear, "Server", peer.isEmpty() ? tr("Automatic") : peer, this::editServer);
                       heading(body, "Account and log");
-                      setting(body, sheet, R.drawable.ic_clock, "New WARP account", "", () -> resetAccount());
+                      setting(body, sheet, R.drawable.ic_clock, "New WARP account", "", this::resetAccount);
                       setting(body, sheet, R.drawable.ic_chart, "Copy log", "", () -> {
-                          ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                              .setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
+                          ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
                           settings(true);
                       });
                   } else {
                       boolean auto = prefs.getBoolean("auto", false);
                       heading(body, "Servers");
-                      setting(body, sheet, R.drawable.ic_star, "Favorites", "", () -> showFavorites());
-                      setting(body, sheet, R.drawable.ic_clock, "Recent", "", () -> showRecent());
+                      setting(body, sheet, R.drawable.ic_star, "Favorites", "", this::showFavorites);
+                      setting(body, sheet, R.drawable.ic_clock, "Recent", "", this::showRecent);
                       setting(body, sheet, R.drawable.ic_refresh, "Update", "", () -> { load(); checkUpdate(); });
                       setting(body, sheet, R.drawable.ic_bolt, "Auto connect", tr(auto ? "On" : "Off"),
                           () -> { prefs.edit().putBoolean("auto", !auto).apply(); settings(false); });
                   }
                   heading(body, "General");
-                  setting(body, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], () -> chooseLanguage());
-                  setting(body, sheet, R.drawable.ic_data, "Skip apps",
-                      String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), () -> excludeApps());
-                  setting(body, sheet, R.drawable.ic_up, "Kill Switch", "", () -> killSwitch());
-                  setting(body, sheet, R.drawable.ic_chart, "Statistics", "", () -> statistics());
+                  setting(body, sheet, R.drawable.ic_globe, "Language", new String[]{"English", "فارسی", "کوردی"}[prefs.getInt("lang", 0)], this::chooseLanguage);
+                  setting(body, sheet, R.drawable.ic_data, "Skip apps", String.valueOf(prefs.getStringSet("excluded", new HashSet<>()).size()), this::excludeApps);
+                  setting(body, sheet, R.drawable.ic_up, "Kill Switch", "", this::killSwitch);
+                  setting(body, sheet, R.drawable.ic_chart, "Statistics", "", this::statistics);
                   text(body, tr("Volunteer servers. Avoid banking."), 11, 0xFF8B94AB).setPadding(dp(20), dp(14), dp(20), 0);
               }
 
@@ -949,39 +898,45 @@ jobs:
                   b.show();
               }
 
-
-
-              // dp with a fraction, for the small dots.
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
                   prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
                   getWindow().setStatusBarColor(0xFF090C12);
                   getWindow().setNavigationBarColor(0xFF090C12);
+
                   FrameLayout screen = new FrameLayout(this);
                   screen.setBackgroundColor(0xFF090C12);
                   screen.setLayoutDirection(direction());
+
+                  backdrop = new View(this) {
+                      protected void onDraw(Canvas c) { drawWorld(c, getWidth(), getHeight()); }
+                  };
+                  screen.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+
                   aura = new View(this) {
                       protected void onDraw(Canvas c) {
                           Paint p = new Paint();
-                          p.setShader(new RadialGradient(getWidth() / 2f, dp(130), dp(230),
-                              color & 0x00FFFFFF | (state == 0 ? 0x30000000 : 0x48000000), color & 0x00FFFFFF, Shader.TileMode.CLAMP));
-                          c.drawRect(0, 0, getWidth(), dp(380), p);
+                          int alpha = state == 2 ? 0x26 : state == 1 ? 0x22 : 0x10;
+                          p.setShader(new RadialGradient(getWidth() / 2f, getHeight() * 0.65f, dp(320),
+                              (color & 0x00FFFFFF) | (alpha << 24), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                          c.drawRect(0, 0, getWidth(), getHeight(), p);
                       }
                   };
                   screen.addView(aura, new FrameLayout.LayoutParams(-1, -1));
-                  LinearLayout page = new LinearLayout(this);
-                  page.setOrientation(LinearLayout.VERTICAL);
-                  screen.addView(page, new FrameLayout.LayoutParams(-1, -1));
+
+                  LinearLayout topOverlay = new LinearLayout(this);
+                  topOverlay.setOrientation(LinearLayout.VERTICAL);
+                  topOverlay.setPadding(dp(14), dp(8), dp(14), 0);
 
                   FrameLayout header = new FrameLayout(this);
-                  page.addView(header, box(-1, dp(46), 6, 16));
                   TextView title = new TextView(this);
                   title.setText("Hiwa VPN");
                   title.setTextSize(19);
-                  title.setTypeface(null, 1);
+                  title.setTypeface(null, Typeface.BOLD);
                   title.setTextColor(Color.WHITE);
                   title.setGravity(Gravity.CENTER);
-                  header.addView(title, new FrameLayout.LayoutParams(-1, -1));
+                  header.addView(title, new FrameLayout.LayoutParams(-1, dp(42)));
+
                   ImageView gear = new ImageView(this);
                   gear.setImageResource(R.drawable.ic_gear);
                   gear.setColorFilter(0xFFE6EBF4);
@@ -989,70 +944,86 @@ jobs:
                   gear.setPadding(dp(8), dp(8), dp(8), dp(8));
                   gear.setOnClickListener(v -> settings());
                   header.addView(gear, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END | Gravity.CENTER_VERTICAL));
+                  topOverlay.addView(header);
 
-                  ring = new View(this) {
-                      protected void onDraw(Canvas c) { drawRing(c, getWidth()); }
-                  };
-                  ring.setOnClickListener(v -> toggle());
-                  ring.setLayerType(View.LAYER_TYPE_SOFTWARE, null);  // needed for the button shadow
-                  ring.setOnTouchListener((v, e) -> {
-                      float size = e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE ? 0.94f : 1f;
-                      v.animate().scaleX(size).scaleY(size).setDuration(130);
-                      return false;
-                  });
-                  engineTabs(page);
-                  LinearLayout.LayoutParams at = box(dp(184), dp(184), 0, 0);
-                  at.gravity = Gravity.CENTER_HORIZONTAL;
-                  page.addView(ring, at);
-                  status = text(page, "", 22, Color.WHITE);
-                  status.setTypeface(null, 1);
-                  status.setSingleLine();
-                  sub = text(page, "", 13, 0xFF8A94A8);
-                  sub.setSingleLine();
+                  engineTabs(topOverlay);
 
-                  backdrop = new View(this) {
-                      protected void onDraw(Canvas c) { drawWorld(c, getWidth(), getHeight()); }
-                  };
-                  page.addView(backdrop, new LinearLayout.LayoutParams(-1, 0, 1));
-
-                  LinearLayout info = new LinearLayout(this);
-                  info.setOrientation(LinearLayout.VERTICAL);
-                  info.setBackground(panel(22));
-                  info.setPadding(dp(16), dp(12), dp(16), dp(8));
-                  page.addView(info, box(-1, -2, 0, 16));
-                  LinearLayout top = new LinearLayout(this);
-                  top.setGravity(Gravity.CENTER_VERTICAL);
-                  info.addView(top);
-                  exitFlag = new ImageView(this);
-                  top.addView(exitFlag, new LinearLayout.LayoutParams(dp(40), dp(40)));
-                  exitPlace = label(top, "", 16, 1);
-                  exitPlace.setGravity(Gravity.START);
-                  exitPlace.setPaddingRelative(dp(12), 0, 0, 0);
-                  exitAddress = label(top, "", 13, 0);
-                  exitAddress.setGravity(Gravity.END);
-                  View line = new View(this);
-                  line.setBackgroundColor(0x14FFFFFF);
-                  info.addView(line, box(-1, dp(1), 10, 0));
-                  LinearLayout rates = new LinearLayout(this);
-                  info.addView(rates, box(-1, -2, 10, 0));
-                  dl = label(rates, "", 16, 1);
-                  ul = label(rates, "", 16, 1);
-                  dl.setGravity(Gravity.CENTER);
-                  icon(dl, R.drawable.ic_down, false);
-                  icon(ul, R.drawable.ic_up, false);
-                  total = text(info, "", 11, 0xFF8A94A8);
-                  meters(0, 0, 0);
-
-                  LinearLayout place = bar(page, 12);
-                  place.setBackground(panel(22));
-                  ((LinearLayout.LayoutParams) place.getLayoutParams()).bottomMargin = dp(14);
+                  LinearLayout place = new LinearLayout(this);
+                  place.setGravity(Gravity.CENTER_VERTICAL);
+                  place.setBackground(panel(20));
+                  place.setPadding(dp(12), dp(8), dp(12), dp(8));
                   flag = new ImageView(this);
-                  place.addView(flag, new LinearLayout.LayoutParams(dp(40), dp(40)));
-                  location = label(place, "", 15, 1);
-                  TextView arrow = label(place, rtl() ? "\u2039" : "\u203A", 28, 0);
+                  place.addView(flag, new LinearLayout.LayoutParams(dp(34), dp(34)));
+                  location = label(place, "", 14, 1);
+                  TextView arrow = label(place, rtl() ? "\u2039" : "\u203A", 24, 0);
                   arrow.setTextColor(0xFFC3CBDA);
                   arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
                   place.setOnClickListener(v -> { if (warpMode()) chooseProtocol(); else pick(); });
+                  topOverlay.addView(place, box(-1, -2, 8, 0));
+
+                  screen.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+                  LinearLayout sheet = new LinearLayout(this);
+                  sheet.setOrientation(LinearLayout.VERTICAL);
+                  sheet.setBackground(panel(26));
+                  sheet.setElevation(dp(12));
+                  sheet.setPadding(dp(16), dp(14), dp(16), dp(16));
+
+                  status = text(sheet, "", 20, Color.WHITE);
+                  status.setTypeface(null, Typeface.BOLD);
+                  status.setSingleLine();
+                  sub = text(sheet, "", 12, 0xFF8A94A8);
+                  sub.setSingleLine();
+
+                  LinearLayout top = new LinearLayout(this);
+                  top.setGravity(Gravity.CENTER_VERTICAL);
+                  sheet.addView(top, box(-1, -2, 10, 0));
+                  exitFlag = new ImageView(this);
+                  top.addView(exitFlag, new LinearLayout.LayoutParams(dp(36), dp(36)));
+                  exitPlace = label(top, "", 15, 1);
+                  exitPlace.setGravity(Gravity.START);
+                  exitPlace.setPaddingRelative(dp(10), 0, 0, 0);
+                  exitAddress = label(top, "", 12, 0);
+                  exitAddress.setGravity(Gravity.END);
+
+                  LinearLayout rates = new LinearLayout(this);
+                  sheet.addView(rates, box(-1, -2, 8, 0));
+                  dl = label(rates, "", 14, 1);
+                  ul = label(rates, "", 14, 1);
+                  icon(dl, R.drawable.ic_down, false);
+                  icon(ul, R.drawable.ic_up, false);
+                  total = text(sheet, "", 11, 0xFF8A94A8);
+                  meters(0, 0, 0);
+
+                  sliderView = new View(this) {
+                      protected void onDraw(Canvas c) { drawSlider(c, getWidth(), getHeight()); }
+                  };
+                  sliderView.setOnTouchListener((v, e) -> {
+                      float maxTravel = Math.max(1f, v.getWidth() - dp(62));
+                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                          dragging = true;
+                          dragX = Math.max(0f, Math.min(maxTravel, e.getX() - dp(31)));
+                          v.invalidate();
+                          return true;
+                      } else if (e.getAction() == MotionEvent.ACTION_MOVE && dragging) {
+                          dragX = Math.max(0f, Math.min(maxTravel, e.getX() - dp(31)));
+                          v.invalidate();
+                          return true;
+                      } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                          dragging = false;
+                          boolean triggered = dragX > maxTravel * 0.65f || (e.getAction() == MotionEvent.ACTION_UP && Math.abs(e.getX() - dp(31)) < dp(24));
+                          dragX = 0f;
+                          v.invalidate();
+                          if (triggered) toggle();
+                          return true;
+                      }
+                      return false;
+                  });
+                  sheet.addView(sliderView, box(-1, dp(58), 12, 0));
+
+                  FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+                  sheetLp.setMargins(dp(12), 0, dp(12), dp(14));
+                  screen.addView(sheet, sheetLp);
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
                       public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
@@ -1066,6 +1037,7 @@ jobs:
                           } else if (!full.equals(e.toString())) status.setText(full);
                       }
                   });
+
                   toggleAsked = getIntent().getBooleanExtra("toggle", false);
                   getIntent().removeExtra("toggle");
                   handler.postDelayed(autoStart, 2000);
@@ -1087,7 +1059,52 @@ jobs:
                   handler.post(warpWatch);
               }
 
-              // Approximate own position, only for drawing the line on the map.
+              void drawSlider(Canvas c, int w, int h) {
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  float r = h / 2f;
+                  int trackColor = state == 2 ? 0x3326E0A0 : state == 1 ? 0x33FFB84D : 0xFF1A2234;
+                  p.setColor(trackColor);
+                  c.drawRoundRect(0, 0, w, h, r, r, p);
+
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeWidth(dp(1.2f));
+                  p.setColor(color);
+                  c.drawRoundRect(0.6f, 0.6f, w - 0.6f, h - 0.6f, r, r, p);
+
+                  p.setStyle(Paint.Style.FILL);
+                  p.setColor(state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : Color.WHITE);
+                  p.setTextSize(dp(14));
+                  p.setTypeface(Typeface.DEFAULT_BOLD);
+                  p.setTextAlign(Paint.Align.CENTER);
+                  String txt = state == 2 ? "Connected  •  Slide or tap to stop"
+                      : state == 1 ? "Connecting  " + (int) shown + "%"
+                      : "Slide to Connect";
+                  c.drawText(txt, w / 2f, h / 2f + dp(5), p);
+
+                  float knobR = h / 2f - dp(4);
+                  float maxTravel = Math.max(0f, w - knobR * 2 - dp(8));
+                  float kx = dp(4) + (state == 2 ? maxTravel : dragX);
+                  p.setColor(state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : 0xFF26E0A0);
+                  c.drawCircle(kx + knobR, h / 2f, knobR, p);
+
+                  p.setColor(0xFF04291B);
+                  p.setStrokeWidth(dp(2.5f));
+                  p.setStyle(Paint.Style.STROKE);
+                  float cy = h / 2f, cx = kx + knobR;
+                  if (state == 2) {
+                      c.drawLine(cx - dp(5), cy, cx - dp(1), cy + dp(4), p);
+                      c.drawLine(cx - dp(1), cy + dp(4), cx + dp(6), cy - dp(5), p);
+                  } else {
+                      c.drawLine(cx - dp(4), cy - dp(5), cx + dp(4), cy, p);
+                      c.drawLine(cx + dp(4), cy, cx - dp(4), cy + dp(5), p);
+                  }
+                  if (state == 1) {
+                      shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.04f : 0;
+                      sliderView.postInvalidateOnAnimation();
+                      backdrop.invalidate();
+                  }
+              }
+
               void findHome() {
                   new Thread(() -> {
                       try {
@@ -1122,7 +1139,7 @@ jobs:
                   view.setBackground(shape(20, 0x14FFFFFF, 0x14FFFFFF));
                   if (image != null) { view.setPadding(0, 0, 0, 0); view.clearColorFilter(); view.setImageBitmap(image); }
                   else {
-                      view.setPadding(dp(9), dp(9), dp(9), dp(9));
+                      view.setPadding(dp(8), dp(8), dp(8), dp(8));
                       view.setImageResource(fallback);
                       view.setColorFilter(0xFF26E0A0);
                   }
@@ -1133,7 +1150,7 @@ jobs:
                   show(flag, code, R.drawable.ic_bolt);
                   location.setText(two(selected != null ? selected : tr("Smart Location"), tr("Change location")));
                   location.setGravity(Gravity.START);
-                  location.setPaddingRelative(dp(12), 0, 0, 0);
+                  location.setPaddingRelative(dp(10), 0, 0, 0);
                   boolean on = state == 2;
                   show(exitFlag, on ? mapCode : "", R.drawable.ic_globe);
                   exitPlace.setText(on ? two(exitCountry.isEmpty() ? server : exitCountry, exitCity)
@@ -1172,71 +1189,24 @@ jobs:
                   if (state != 2) { meters(0, 0, 0); exitCountry = exitCity = exitIp = ""; destX = destY = 0; }
                   int next = state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : 0xFF5E74A0;
                   android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofArgb(color, next);
-                  fade.addUpdateListener(v -> { color = (int) v.getAnimatedValue(); ring.invalidate(); aura.invalidate(); });
-                  fade.setDuration(500).start();
+                  fade.addUpdateListener(v -> { color = (int) v.getAnimatedValue(); sliderView.invalidate(); aura.invalidate(); });
+                  fade.setDuration(400).start();
                   status.setTextColor(state == 0 ? Color.WHITE : next);
                   boolean failed = message.startsWith("Error: ") || message.startsWith("No server responded");
-                  sub.setText(tr(state == 0 ? "Tap the button to connect" : "Testing the fastest server"));
+                  sub.setText(tr(state == 0 ? "Slide to connect" : "Testing the fastest server"));
                   status.setText(failed ? "Connection failed" : message);
                   handler.removeCallbacks(clock);
                   if (state == 2) handler.post(clock);
                   cards();
-                  ring.invalidate();
+                  sliderView.invalidate();
                   backdrop.invalidate();
                   if (failed) showError(message);
               }
 
-              void drawRing(Canvas c, int width) {
-                  float m = width / 2f, u = width / 184f;
-                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  p.setStyle(Paint.Style.STROKE);
-                  p.setStrokeWidth(u);
-                  p.setColor(color & 0x00FFFFFF | 0x22000000);
-                  c.drawCircle(m, m, 88 * u, p);
-                  p.setColor(color & 0x00FFFFFF | 0x38000000);
-                  c.drawCircle(m, m, 76 * u, p);
-                  p.setStrokeWidth(5 * u);
-                  p.setStrokeCap(Paint.Cap.ROUND);
-                  p.setColor(0x14FFFFFF);
-                  c.drawCircle(m, m, 66 * u, p);
-                  if (state == 1) shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.03f : 0;
-                  if (state != 0) {
-                      p.setColor(color);
-                      c.drawArc(m - 66 * u, m - 66 * u, m + 66 * u, m + 66 * u, -90, state == 2 ? 360 : shown * 3.6f, false, p);
-                  }
-                  p.setStyle(Paint.Style.FILL);
-                  p.setColor(0xFFFFFFFF);
-                  p.setShader(new LinearGradient(0, m - 54 * u, 0, m + 54 * u, state == 2 ? 0xFF4CF0B4 : 0xFF252D3D,
-                      state == 2 ? 0xFF14B87E : 0xFF121722, Shader.TileMode.CLAMP));
-                  p.setShadowLayer(14 * u, 0, 6 * u, state == 2 ? 0x8826E0A0 : 0x88000000);
-                  c.drawCircle(m, m, 54 * u, p);
-                  p.clearShadowLayer();
-                  p.setShader(null);
-                  p.setStyle(Paint.Style.STROKE);
-                  p.setStrokeWidth(u);
-                  p.setColor(0x28FFFFFF);
-                  c.drawCircle(m, m, 54 * u, p);
-                  p.setColor(state == 2 ? 0xFF04291B : Color.WHITE);
-                  if (state == 1) {
-                      p.setStyle(Paint.Style.FILL);
-                      p.setTextAlign(Paint.Align.CENTER);
-                      p.setFakeBoldText(true);
-                      p.setTextSize(32 * u);
-                      c.drawText((int) shown + "%", m, m + 11 * u, p);
-                      ring.postInvalidateOnAnimation();
-                      backdrop.invalidate();
-                  } else {
-                      p.setStrokeWidth(4.5f * u);
-                      c.drawArc(m - 18 * u, m - 17 * u, m + 18 * u, m + 19 * u, -55, 290, false, p);
-                      c.drawLine(m, m - 23 * u, m, m - 2 * u, p);
-                  }
-              }
-
-              // Dotted world map with a curved line to the server country.
               void drawWorld(Canvas c, int width, int height) {
                   if (shapes == null) loadWorld();
-                  float step = dp(39) / 10f;
-                  float mapWidth = Math.min(width - dp(24), (height - dp(8)) * 3600f / 1430f);
+                  float step = dp(3.9f);
+                  float mapWidth = Math.min(width - dp(16), (height - dp(16)) * 3600f / 1430f);
                   if (mapWidth <= step * 10) return;
                   float scale = mapWidth / 3600f, left = (width - mapWidth) / 2, topY = (height - 1430 * scale) / 2;
                   int cols = (int) (mapWidth / step), rows = (int) (1430 * scale / step);
@@ -1287,7 +1257,6 @@ jobs:
                   }
               }
 
-              // Shows where traffic really exits, looked up through the tunnel.
               void where() {
                   handler.postDelayed(() -> new Thread(() -> {
                       try {
@@ -1297,12 +1266,7 @@ jobs:
                           float x = (float) (o.getDouble("longitude") + 180) * 10, y = (float) (85 - o.getDouble("latitude")) * 10;
                           runOnUiThread(() -> {
                               if (!wanted || state != 2) return;
-                              exitCountry = country;
-                              exitCity = city;
-                              exitIp = ip;
-                              mapCode = code;
-                              destX = x;
-                              destY = y;
+                              exitCountry = country; exitCity = city; exitIp = ip; mapCode = code; destX = x; destY = y;
                               prefs.edit().putString("map", code).apply();
                               cards();
                               backdrop.invalidate();
@@ -1311,16 +1275,15 @@ jobs:
                   }).start(), 2000);
               }
 
-              // ---- second engine: WARP ----
               final String[] warpModes = {"Auto", "Gool", "WireGuard", "MASQUE HTTP/2", "MASQUE HTTP/3"};
-          final String[] warpNotes = {"Tries each protocol until one works", "WARP inside WARP, slower but harder to block",
-              "Classic WARP tunnel, lowest overhead", "TCP, for networks that block UDP", "QUIC, best on healthy networks"};
+              final String[] warpNotes = {"Tries each protocol until one works", "WARP inside WARP, slower but harder to block",
+                  "Classic WARP tunnel, lowest overhead", "TCP, for networks that block UDP", "QUIC, best on healthy networks"};
 
-          CharSequence[] protocols() {
-              CharSequence[] list = new CharSequence[warpModes.length];
-              for (int i = 0; i < list.length; i++) list[i] = two(warpModes[i], tr(warpNotes[i]));
-              return list;
-          }
+              CharSequence[] protocols() {
+                  CharSequence[] list = new CharSequence[warpModes.length];
+                  for (int i = 0; i < list.length; i++) list[i] = two(warpModes[i], tr(warpNotes[i]));
+                  return list;
+              }
               TextView tabOpen, tabWarp;
               int warpShown = -1;
               long warpBytes, warpSince;
@@ -1331,7 +1294,7 @@ jobs:
                   LinearLayout bar = new LinearLayout(this);
                   bar.setBackground(panel(20));
                   bar.setPadding(dp(3), dp(3), dp(3), dp(3));
-                  LinearLayout.LayoutParams lp = box(dp(220), dp(38), 2, 0);
+                  LinearLayout.LayoutParams lp = box(dp(220), dp(36), 6, 0);
                   lp.gravity = Gravity.CENTER_HORIZONTAL;
                   page.addView(bar, lp);
                   tabOpen = label(bar, "OpenVPN", 13, 1);
@@ -1365,8 +1328,7 @@ jobs:
                       getSharedPreferences("warp", MODE_PRIVATE).edit().putInt("protocol", i).remove("last_ok").apply();
                       cards();
                   }).setNeutralButton(tr("Copy log"), (d, i) -> {
-                      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                          .setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
+                      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("log", WarpService.log.toString()));
                   }).show();
               }
 
@@ -1389,7 +1351,6 @@ jobs:
                   startForegroundService(new Intent(this, WarpService.class));
               }
 
-              // Follows the WARP service, which runs apart from this screen.
               final Runnable warpWatch = new Runnable() {
                   public void run() {
                       if (warpMode()) {
@@ -1421,18 +1382,11 @@ jobs:
                   }
               };
 
-              float dp(float v) { return v * getResources().getDisplayMetrics().density; }
-
-
-
-
               protected void onResume() {
                   super.onResume();
                   retries = 0;
                   if (System.currentTimeMillis() - updated > 5 * 60000) load();
               }
-
-
 
               String label(String name) {
                   String code = prefs.getString("code:" + name, "");
@@ -1441,20 +1395,10 @@ jobs:
                        + new String(Character.toChars(0x1F1E6 + code.charAt(1) - 'A')) + " " + name;
               }
 
-              void choose(String name) {
-                  selected = name;
-                  preferred = null;
-                  attempt = 0;
-                  cards();
-              }
-
-              // Percentage ring: each connection stage sets a target, and the number moves towards it.
-
+              void choose(String name) { selected = name; preferred = null; attempt = 0; cards(); }
 
               void loadWorld() {
-                  codes = new ArrayList<>();
-                  shapes = new ArrayList<>();
-                  mainland = new HashMap<>();
+                  codes = new ArrayList<>(); shapes = new ArrayList<>(); mainland = new HashMap<>();
                   try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("world.txt")))) {
                       for (String line; (line = r.readLine()) != null; ) {
                           Path path = new Path();
@@ -1473,13 +1417,10 @@ jobs:
                               RectF old = mainland.get(code);
                               if (old == null || box.width() * box.height() > old.width() * old.height()) mainland.put(code, box);
                           }
-                          codes.add(code);
-                          shapes.add(path);
+                          codes.add(code); shapes.add(path);
                       }
                   } catch (Exception ignored) { }
               }
-
-              // World map; the connected country is filled with its flag and marked.
 
               static final String[][] WORDS = {
                   {"Psiphon direct", "Psiphon مستقیم", "Psiphon ڕاستەوخۆ"},
@@ -1490,75 +1431,39 @@ jobs:
                   {"Classic WARP tunnel, lowest overhead", "تونل کلاسیک WARP؛ سبک‌ترین", "تونێلی کلاسیکی WARP؛ سووکترین"},
                   {"TCP, for networks that block UDP", "روی TCP؛ برای شبکه‌هایی که UDP را می‌بندند", "لەسەر TCP؛ بۆ ئەو تۆڕانەی UDP دادەخەن"},
                   {"QUIC, best on healthy networks", "روی QUIC؛ مناسب شبکه‌های سالم", "لەسەر QUIC؛ بۆ تۆڕی باش"},
-                  {"Connection", "اتصال", "پەیوەندی"},
-                  {"Network", "شبکه", "تۆڕ"},
-                  {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
-                  {"Servers", "سرورها", "سێرڤەرەکان"},
-                  {"General", "عمومی", "گشتی"},
-                  {"Scan mode", "حالت اسکن", "جۆری سکان"},
-                  {"Obfuscation", "پنهان‌سازی", "شاردنەوە"},
-                  {"IP version", "نسخه IP", "وەشانی IP"},
-                  {"TLS fragment", "تکه‌تکه کردن TLS", "پارچەکردنی TLS"},
-                  {"Server", "سرور", "سێرڤەر"},
-                  {"Automatic", "خودکار", "خۆکار"},
-                  {"New WARP account", "حساب WARP جدید", "هەژماری نوێی WARP"},
+                  {"Connection", "اتصال", "پەیوەندی"}, {"Network", "شبکه", "تۆڕ"}, {"Account and log", "حساب و گزارش", "هەژمار و لۆگ"},
+                  {"Servers", "سرورها", "سێرڤەرەکان"}, {"General", "عمومی", "گشتی"}, {"Scan mode", "حالت اسکن", "جۆری سکان"},
+                  {"Obfuscation", "پنهان‌سازی", "شاردنەوە"}, {"IP version", "نسخه IP", "وەشانی IP"}, {"TLS fragment", "تکه‌تکه کردن TLS", "پارچەکردنی TLS"},
+                  {"Server", "سرور", "سێرڤەر"}, {"Automatic", "خودکار", "خۆکار"}, {"New WARP account", "حساب WARP جدید", "هەژماری نوێی WARP"},
                   {"Reconnect to apply", "برای اعمال دوباره وصل شوید", "بۆ جێبەجێکردن دووبارە پەیوەست ببە"},
                   {"The saved account is deleted and a new one is made on the next connection.", "حساب ذخیره‌شده پاک و در اتصال بعدی حساب تازه ساخته می‌شود.", "هەژمارە پاشەکەوتکراوەکە دەسڕدرێتەوە و لە پەیوەندی داهاتوودا دانەیەکی نوێ دروست دەکرێت."},
-                  {"Disconnect first", "اول قطع کنید", "سەرەتا پەیوەندی بپچڕێنە"},
-                  {"WARP protocol", "پروتکل WARP", "پرۆتۆکۆڵی WARP"},
-                  {"Copy log", "کپی گزارش", "کۆپیکردنی لۆگ"},
-                  {"Change location", "تغییر مکان", "گۆڕینی شوێن"},
-                  {"Your location", "مکان شما", "شوێنی تۆ"},
-                  {"Securing tunnel...", "در حال امن‌سازی...", "دروستکردنی تونێل..."},
-                  {"Not protected", "محافظت‌نشده", "پارێزراو نییە"},
-                  {"Tap the button to connect", "برای اتصال دکمه را بزنید", "بۆ پەیوەستبوون دوگمەکە دابگرە"},
+                  {"Disconnect first", "اول قطع کنید", "سەرەتا پەیوەندی بپچڕێنە"}, {"WARP protocol", "پروتکل WARP", "پرۆتۆکۆڵی WARP"},
+                  {"Copy log", "کپی گزارش", "کۆپیکردنی لۆگ"}, {"Change location", "تغییر مکان", "گۆڕینی شوێن"},
+                  {"Your location", "مکان شما", "شوێنی تۆ"}, {"Securing tunnel...", "در حال امن‌سازی...", "دروستکردنی تونێل..."},
+                  {"Not protected", "محافظت‌نشده", "پارێزراو نییە"}, {"Slide to connect", "برای اتصال بکشید", "بۆ پەیوەستبوون ڕابکێشە"},
                   {"Testing the fastest server", "تست سریع‌ترین سرور", "تاقیکردنەوەی خێراترین سێرڤەر"},
-                  {"On", "روشن", "کارا"},
-                  {"Off", "خاموش", "ناکارا"},
+                  {"On", "روشن", "کارا"}, {"Off", "خاموش", "ناکارا"},
                   {"Country unavailable, using the fastest: ", "کشور در دسترس نبود؛ سریع‌ترین: ", "وڵاتەکە بەردەست نەبوو؛ خێراترین: "},
-                  {"Connection failed", "اتصال ناموفق بود", "پەیوەستبوون سەرکەوتوو نەبوو"},
-                  {"Cancel", "لغو", "پاشگەزبوونەوە"},
-                  {"App settings", "تنظیمات برنامه", "ڕێکخستنی ئەپ"},
-                  {"Android blocked the VPN process. Open app settings, tap Force stop, allow Autostart, then open the app again.", "اندروید پردازش VPN را مسدود کرده است. در تنظیمات برنامه، توقف اجباری را بزنید، اجرای خودکار را فعال کنید و دوباره برنامه را باز کنید.", "ئەندرۆید پڕۆسەی VPN ـی ڕاگرتووە. لە ڕێکخستنی ئەپ Force stop دابگرە، Autostart چالاک بکە و دووبارە ئەپەکە بکەرەوە."},
-                  {"Ready", "آماده", "ئامادەیە"},
-                  {"Connect", "اتصال", "پەیوەستبوون"},
-                  {"Stop", "توقف", "وەستان"},
-                  {"Favorites", "علاقه‌مندی‌ها", "دڵخوازەکان"},
-                  {"Recent", "اخیر", "دواییانە"},
-                  {"Auto connect", "اتصال خودکار", "پەیوەستبوونی خۆکار"},
-                  {"Connect when the app opens", "هنگام باز شدن برنامه وصل شود", "کاتی کردنەوەی بەرنامە پەیوەست بێت"},
-                  {"Set in Android settings", "از تنظیمات اندروید", "لە ڕێکخستنی ئەندرۆید"},
-                  {"Volunteer servers. Avoid banking.", "سرورها داوطلبانه‌اند؛ برای بانک استفاده نکنید.", "سێرڤەرەکان خۆبەخشن؛ بۆ بانک بەکاری مەهێنە."},
-                  {"Settings", "تنظیمات", "ڕێکخستنەکان"},
-                  {"Statistics", "آمار", "ئامار"},
-                  {"Update", "به‌روزرسانی", "نوێکردنەوە"},
-                  {"Download", "دانلود", "داگرتن"},
-                  {"Upload", "آپلود", "بارکردن"},
-                  {"Total used", "مصرف کل", "کۆی بەکارهێنان"},
-                  {"Smart Location", "مکان هوشمند", "شوێنی زیرەک"},
-                  {"Selected Location", "مکان انتخاب‌شده", "شوێنی هەڵبژێردراو"},
-                  {"Fastest server", "سریع‌ترین سرور", "خێراترین سێرڤەر"},
-                  {"Language", "زبان", "زمان"},
-                  {"Skip apps", "برنامه‌های خارج از VPN", "ئەپەکانی دەرەوەی VPN"},
-                  {"Open settings", "باز کردن تنظیمات", "کردنەوەی ڕێکخستن"},
-                  {"Time connected", "مدت اتصال", "ماوەی پەیوەستبوون"},
+                  {"Connection failed", "اتصال ناموفق بود", "پەیوەستبوون سەرکەوتوو نەبوو"}, {"Cancel", "لغو", "پاشگەزبوونەوە"},
+                  {"Favorites", "علاقه‌مندی‌ها", "دڵخوازەکان"}, {"Recent", "اخیر", "دواییانە"},
+                  {"Auto connect", "اتصال خودکار", "پەیوەستبوونی خۆکار"}, {"Volunteer servers. Avoid banking.", "سرورها داوطلبانه‌اند؛ برای بانک استفاده نکنید.", "سێرڤەرەکان خۆبەخشن؛ بۆ بانک بەکاری مەهێنە."},
+                  {"Settings", "تنظیمات", "ڕێکخستنەکان"}, {"Statistics", "آمار", "ئامار"}, {"Update", "به‌روزرسانی", "نوێکردنەوە"},
+                  {"Download", "دانلود", "داگرتن"}, {"Upload", "آپلود", "بارکردن"}, {"Total used", "مصرف کل", "کۆی بەکارهێنان"},
+                  {"Smart Location", "مکان هوشمند", "شوێنی زیرەک"}, {"Fastest server", "سریع‌ترین سرور", "خێراترین سێرڤەر"},
+                  {"Language", "زبان", "زمان"}, {"Skip apps", "برنامه‌های خارج از VPN", "ئەپەکانی دەرەوەی VPN"},
+                  {"Open settings", "باز کردن تنظیمات", "کردنەوەی ڕێکخستن"}, {"Time connected", "مدت اتصال", "ماوەی پەیوەستبوون"},
                   {"Turn on Always-on VPN and Block connections without VPN for Hiwa VPN.", "برای Hiwa VPN گزینه‌های Always-on و مسدودسازی بدون VPN را روشن کنید.", "بۆ Hiwa VPN هەردوو Always-on و بلۆککردن بەبێ VPN چالاک بکە."},
                   {"Hold a server in the country list to add it.", "برای افزودن، روی سرور در فهرست کشورها انگشت را نگه دارید.", "بۆ زیادکردن، پەنجە لەسەر سێرڤەرەکە ڕابگرە."},
-                      {"Not connected", "وصل نیست", "پەیوەست نییە"},
-                      {"Connected", "وصل شد", "پەیوەست بوو"},
-                      {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
-                      {"Testing servers...", "در حال تست سرورها...", "تاقیکردنەوەی سێرڤەرەکان..."},
-                      {"Trying next server...", "امتحان سرور بعدی...", "سێرڤەری داهاتوو..."},
-                      {"Loading servers...", "دریافت سرورها...", "هێنانی سێرڤەرەکان..."},
-                      {"Could not load servers", "سرورها دریافت نشد", "سێرڤەرەکان نەهاتن"},
-                      {"Using saved servers", "لیست ذخیره‌شده", "لیستی پاشەکەوتکراو"},
-                      {"No server responded. Try another country", "سروری پاسخ نداد. کشور دیگری را امتحان کنید", "هیچ سێرڤەرێک وەڵامی نەدایەوە"}
+                  {"Not connected", "وصل نیست", "پەیوەست نییە"}, {"Connected", "وصل شد", "پەیوەست بوو"},
+                  {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."}, {"Testing servers...", "در حال تست سرورها...", "تاقیکردنەوەی سێرڤەرەکان..."},
+                  {"Trying next server...", "امتحان سرور بعدی...", "سێرڤەری داهاتوو..."}, {"Loading servers...", "دریافت سرورها...", "هێنانی سێرڤەرەکان..."},
+                  {"Could not load servers", "سرورها دریافت نشد", "سێرڤەرەکان نەهاتن"}, {"Using saved servers", "لیست ذخیره‌شده", "لیستی پاشەکەوتکراو"},
+                  {"No server responded. Try another country", "سروری پاسخ نداد. کشور دیگری را امتحان کنید", "هیچ سێرڤەرێک وەڵامی نەدایەوە"}
               };
 
-              // Translates the first line of a status message into the chosen language.
               String tr(String text) {
                   int lang = prefs.getInt("lang", 0);
-                  String[] parts = text.split("\n", 2);
+                  String[] parts = text.split("\\n", 2);
                   if (lang > 0) for (String[] w : WORDS)
                       if (w[0].equals(parts[0])) parts[0] = w[lang];
                   return String.join("\n", parts);
@@ -1566,9 +1471,6 @@ jobs:
 
               Set<String> favorites() { return new HashSet<>(prefs.getStringSet("fav", new HashSet<>())); }
 
-
-
-              // Quick Settings tile and auto connect: wait until the service and servers are ready.
               final Runnable autoStart = new Runnable() {
                   public void run() {
                       if (!warpMode() && servers.isEmpty()) {
@@ -1605,7 +1507,6 @@ jobs:
                   }).start();
               }
 
-
               void show(String message) { runOnUiThread(() -> status.setText(message)); }
 
               void pick() {
@@ -1619,7 +1520,7 @@ jobs:
                   TextView title = new TextView(this);
                   title.setText("\u2190   VPN Locations");
                   title.setTextSize(22);
-                  title.setTypeface(null, 1);
+                  title.setTypeface(null, Typeface.BOLD);
                   title.setTextColor(Color.WHITE);
                   title.setPadding(dp(20), dp(20), dp(20), dp(16));
                   title.setOnClickListener(v -> screen.dismiss());
@@ -1639,17 +1540,13 @@ jobs:
                   root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
                   entry(list, "\u26A1", "Smart Location", "Fastest server", 4, 0).setOnClickListener(v -> {
-                      choose(null);
-                      screen.dismiss();
-                      start(null);
+                      choose(null); screen.dismiss(); start(null);
                   });
                   for (String name : servers.keySet())
                       for (String[] p : servers.get(name))
                           if (favorites().contains(p[1]))
                               entry(list, "\u2605", name, p[1] + "  \u2022  favorite", bars(p), 0).setOnClickListener(v -> {
-                                  choose(name);
-                                  screen.dismiss();
-                                  start(p[1]);
+                                  choose(name); screen.dismiss(); start(p[1]);
                               });
                   List<View> groups = new ArrayList<>();
                   for (String name : servers.keySet()) {
@@ -1661,8 +1558,8 @@ jobs:
                       groups.add(group);
                       ranked.sort((a, b) -> Double.compare(speed(b), speed(a)));
                       String full = label(name);
-                      String flag = full.substring(0, full.indexOf(' '));
-                      View row = entry(group, flag, name, ranked.size() + (ranked.size() == 1 ? " server  \u25BE" : " servers  \u25BE"), bars(ranked.get(0)), 0);
+                      String flagTxt = full.substring(0, full.indexOf(' '));
+                      View row = entry(group, flagTxt, name, ranked.size() + (ranked.size() == 1 ? " server  \u25BE" : " servers  \u25BE"), bars(ranked.get(0)), 0);
                       LinearLayout cities = column(group, new LinearLayout.LayoutParams(-1, -2));
                       cities.setVisibility(View.GONE);
                       row.setOnClickListener(v -> {
@@ -1685,9 +1582,7 @@ jobs:
 
               void fill(Dialog screen, LinearLayout cities, String name, List<String[]> ranked) {
                   entry(cities, "\u26A1", tr("Fastest server"), name, 4, 28).setOnClickListener(v -> {
-                      choose(name);
-                      screen.dismiss();
-                      start(null);
+                      choose(name); screen.dismiss(); start(null);
                   });
                   TextView wait = text(cities, "Finding cities...", 14, 0xFF77778A);
                   new Thread(() -> {
@@ -1700,20 +1595,20 @@ jobs:
                               String[] p = e.getValue();
                               String ping = p[3].matches("\\d+") ? p[3] + " ms" : "ping unknown";
                               View item = entry(cities, favorites().contains(p[1]) ? "\u2605" : "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28);
-                  item.setOnClickListener(v -> {
+                              item.setOnClickListener(v -> {
                                   choose(name);
                                   location.setText(name + "\n" + e.getKey());
                                   screen.dismiss();
                                   start(p[1]);
                               });
-                  item.setOnLongClickListener(v -> {
-                      Set<String> fav = favorites();
-                      boolean added = fav.add(p[1]);
-                      if (!added) fav.remove(p[1]);
-                      prefs.edit().putStringSet("fav", fav).apply();
-                      Toast.makeText(this, added ? "Added to favorites" : "Removed from favorites", Toast.LENGTH_SHORT).show();
-                      return true;
-                  });
+                              item.setOnLongClickListener(v -> {
+                                  Set<String> fav = favorites();
+                                  boolean added = fav.add(p[1]);
+                                  if (!added) fav.remove(p[1]);
+                                  prefs.edit().putStringSet("fav", fav).apply();
+                                  Toast.makeText(this, added ? "Added to favorites" : "Removed from favorites", Toast.LENGTH_SHORT).show();
+                                  return true;
+                              });
                           }
                       });
                   }).start();
@@ -1721,10 +1616,7 @@ jobs:
 
               void start(String ip) {
                   if (active) stop();
-                  queue = null;
-                  preferred = ip;
-                  tries = 0;
-                  attempt = 0;
+                  queue = null; preferred = ip; tries = 0; attempt = 0;
                   connect();
               }
 
@@ -1735,13 +1627,13 @@ jobs:
                   } catch (Exception e) { return 1; }
               }
 
-              View entry(LinearLayout parent, String icon, String name, String detail, int level, int indent) {
+              View entry(LinearLayout parent, String iconTxt, String name, String detail, int level, int indent) {
                   LinearLayout row = new LinearLayout(this);
                   row.setGravity(Gravity.CENTER_VERTICAL);
                   row.setPadding(dp(16 + indent), dp(12), dp(18), dp(12));
                   row.setBackground(shape(16, indent > 0 ? 0xFF0C0C11 : 0xFF121219, indent > 0 ? 0xFF0C0C11 : 0xFF121219));
                   TextView badge = new TextView(this);
-                  badge.setText(icon);
+                  badge.setText(iconTxt);
                   badge.setTextSize(indent > 0 ? 12 : 26);
                   badge.setTextColor(0xFF35E0C8);
                   row.addView(badge, new LinearLayout.LayoutParams(dp(indent > 0 ? 28 : 48), -2));
@@ -1776,7 +1668,6 @@ jobs:
                   } catch (Exception e) { return "Unknown city"; }
               }
 
-
               protected void onActivityResult(int code, int result, Intent data) {
                   if (result != RESULT_OK) show("Permission denied");
                   else if (code == 2 || warpMode()) toggleWarp();
@@ -1786,17 +1677,12 @@ jobs:
               void toggle() {
                   if (warpMode()) { toggleWarp(); return; }
                   if (active) { stop(); return; }
-                  queue = null;
-                  preferred = null;
-                  tries = 0;
-                  attempt = 0;
+                  queue = null; preferred = null; tries = 0; attempt = 0;
                   connect();
               }
 
               void stop() {
-                  generation++;
-                  queue = null;
-                  wanted = false;
+                  generation++; queue = null; wanted = false;
                   handler.removeCallbacks(failover);
                   try { stopEngine(); paint(0, "Not connected"); }
                   catch (Exception e) { show("Error: " + e.getMessage()); }
@@ -1812,7 +1698,7 @@ jobs:
               Map<String, List<String[]>> parse(String csv) {
                   Map<String, List<String[]>> found = new TreeMap<>();
                   Set<String> seen = new HashSet<>();
-                  for (String line : csv.split("\r?\n")) {
+                  for (String line : csv.split("\\r?\\n")) {
                       String[] p = line.split(",");
                       if (line.startsWith("*") || line.startsWith("#") || p.length < 15) continue;
                       if (seen.add(p[1])) found.computeIfAbsent(p[5], k -> new ArrayList<>()).add(p);
@@ -1833,10 +1719,9 @@ jobs:
                   }
               }
 
-              // Built-in sources, plus any listed in sources.txt on GitHub.
               String fetch() {
                   String list = race();
-                  if (list != null) new Thread(() -> readSources()).start();
+                  if (list != null) new Thread(this::readSources).start();
                   else if (readSources()) list = race();
                   return list;
               }
@@ -1853,7 +1738,6 @@ jobs:
                   return false;
               }
 
-              // Asks every source at once and takes the first good list, within 25 seconds.
               String race() {
                   Set<String> sources = new LinkedHashSet<>(Arrays.asList(
                       "https://www.vpngate.net/api/iphone/",
@@ -1861,7 +1745,7 @@ jobs:
                       "https://raw.githubusercontent.com/thihabobo/vpngate-cache/main/servers.csv",
                       "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv",
                       "https://cdn.jsdelivr.net/gh/thihabobo/vpngate-cache@main/servers.csv"));
-                  for (String line : prefs.getString("sources", "").split("\n"))
+                  for (String line : prefs.getString("sources", "").split("\\n"))
                       if (line.trim().startsWith("https://")) sources.add(line.trim());
                   java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(sources.size());
                   java.util.concurrent.CompletionService<String> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
@@ -1869,39 +1753,35 @@ jobs:
                   long end = System.currentTimeMillis() + 25000;
                   try {
                       for (int i = 0; i < sources.size(); i++) {
-                          java.util.concurrent.Future<String> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
-                              java.util.concurrent.TimeUnit.MILLISECONDS);
+                          java.util.concurrent.Future<String> next = done.poll(Math.max(1, end - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
                           if (next == null) break;
                           try {
                               String text = next.get();
                               if (parse(text).isEmpty()) continue;
-                          StringBuilder all = new StringBuilder(text);
-                          long extra = System.currentTimeMillis() + 3000;
-                          for (java.util.concurrent.Future<String> more; (more = done.poll(Math.max(1, extra - System.currentTimeMillis()),
-                                  java.util.concurrent.TimeUnit.MILLISECONDS)) != null; )
-                              try { all.append("\n").append(more.get()); } catch (Exception ignored) { }
-                          return all.toString();
+                              StringBuilder all = new StringBuilder(text);
+                              long extra = System.currentTimeMillis() + 3000;
+                              for (java.util.concurrent.Future<String> more; (more = done.poll(Math.max(1, extra - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS)) != null; )
+                                  try { all.append("\\n").append(more.get()); } catch (Exception ignored) { }
+                              return all.toString();
                           } catch (Exception ignored) { }
                       }
-                  } catch (InterruptedException ignored) {
-                  } finally { pool.shutdownNow(); }
+                  } catch (InterruptedException ignored) { } finally { pool.shutdownNow(); }
                   return null;
               }
 
-              // Server configs come from strangers: keep only harmless directives and certificates.
               String clean(String config) {
                   StringBuilder out = new StringBuilder();
                   String block = null;
-                  for (String raw : config.split("\n")) {
+                  for (String raw : config.split("\\n")) {
                       String line = raw.trim();
                       if (block != null) {
-                          out.append(line).append('\n');
+                          out.append(line).append('\\n');
                           if (line.equals("</" + block + ">")) block = null;
                       } else if (line.equals("<ca>") || line.equals("<cert>") || line.equals("<key>")) {
                           block = line.substring(1, line.length() - 1);
-                          out.append(line).append('\n');
+                          out.append(line).append('\\n');
                       } else if (line.matches("client|dev tun|proto (tcp|udp)|remote [\\w.\\-]+ \\d+|cipher [\\w\\-]+|auth [\\w\\-]+|resolv-retry \\w+|nobind|persist-key|persist-tun"))
-                          out.append(line).append('\n');
+                          out.append(line).append('\\n');
                   }
                   return out.toString();
               }
@@ -1914,7 +1794,6 @@ jobs:
                   File cache = new File(getFilesDir(), "servers.csv");
                   boolean empty = servers.isEmpty();
                   new Thread(() -> {
-                      // Show the saved list at once, while a fresh one downloads.
                       if (empty && cache.exists()) {
                           try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
                               byte[] data = new byte[(int) cache.length()];
@@ -1929,10 +1808,10 @@ jobs:
                           if (csv != null) {
                               try (OutputStream o = new FileOutputStream(cache)) { o.write(csv.getBytes("UTF-8")); }
                           } else try (DataInputStream in = new DataInputStream(new FileInputStream(cache))) {
-                      byte[] data = new byte[(int) cache.length()];
-                      in.readFully(data);
-                      csv = new String(data, "UTF-8");
-                  }
+                              byte[] data = new byte[(int) cache.length()];
+                              in.readFully(data);
+                              csv = new String(data, "UTF-8");
+                          }
                       } catch (Exception ignored) { }
                       Map<String, List<String[]>> found = csv == null ? new TreeMap<>() : parse(csv);
                       runOnUiThread(() -> {
@@ -1940,20 +1819,18 @@ jobs:
                           if (!saved) updated = System.currentTimeMillis();
                           else if (retries++ < 3) handler.postDelayed(reload, 15000);
                           servers = found;
-                      handler.postDelayed(() -> scan(), 1500);
+                          handler.postDelayed(this::scan, 1500);
                           SharedPreferences.Editor e = prefs.edit();
                           for (String name : found.keySet()) e.putString("code:" + name, found.get(name).get(0)[6]);
                           e.apply();
                           cards();
-                          if (!active) status.setText(found.isEmpty() ? "Could not load servers"
-                              : saved ? "Using saved servers" : "Not connected");
+                          if (!active) status.setText(found.isEmpty() ? "Could not load servers" : saved ? "Using saved servers" : "Not connected");
                       });
                   }).start();
               }
 
               final Map<String, Long> alive = new java.util.concurrent.ConcurrentHashMap<>();
 
-              // Tests many servers at once and connects as soon as a few good ones answer.
               void prepare() {
                   List<String[]> mine = new ArrayList<>(), others = new ArrayList<>();
                   for (Map.Entry<String, List<String[]>> e : servers.entrySet())
@@ -1964,7 +1841,6 @@ jobs:
                   boolean country = !mine.isEmpty();
                   int ticket = ++generation;
                   wanted = true;
-                  // servers already known to work: connect at once, without testing again
                   List<String[]> known = new ArrayList<>(country ? mine : others);
                   known.removeIf(x -> { Long ms = alive.get(x[1]); return ms == null || ms < 0; });
                   if (!known.isEmpty()) {
@@ -1990,13 +1866,11 @@ jobs:
                       long end = System.currentTimeMillis() + 3000;
                       try {
                           for (int n = 0; n < test.size(); n++) {
-                              java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()),
-                                  java.util.concurrent.TimeUnit.MILLISECONDS);
+                              java.util.concurrent.Future<String[]> next = done.poll(Math.max(1, end - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
                               if (next == null) break;
                               String[] p = next.get();
                               if (alive.get(p[1]) < 0) continue;
                               (mine.contains(p) ? good : spare).add(p);
-                              // once one fitting server answers, wait only a moment for better ones
                               if (country ? !good.isEmpty() : !spare.isEmpty()) end = Math.min(end, System.currentTimeMillis() + 300);
                           }
                       } catch (Exception ignored) { }
@@ -2005,18 +1879,12 @@ jobs:
                       spare.sort((x, y) -> Double.compare(score(y), score(x)));
                       List<String[]> order = new ArrayList<>(good);
                       order.addAll(spare);
-                      if (order.isEmpty()) order.addAll(test);  // the test itself may be blocked
-                      for (String[] p : order)
-                          if (p[1].equals(first)) { order.remove(p); order.add(0, p); break; }
-                      runOnUiThread(() -> {
-                          if (ticket != generation) return;
-                          queue = order;
-                          connect();
-                      });
+                      if (order.isEmpty()) order.addAll(test);
+                      for (String[] p : order) if (p[1].equals(first)) { order.remove(p); order.add(0, p); break; }
+                      runOnUiThread(() -> { if (ticket != generation) return; queue = order; connect(); });
                   }).start();
               }
 
-              // Sends the first OpenVPN packet: only a working server answers it. Returns ms, or -1.
               long probe(String[] p) {
                   try {
                       String config = new String(Base64.decode(p[p.length - 1], Base64.DEFAULT));
@@ -2054,7 +1922,6 @@ jobs:
                   } catch (Exception e) { return -1; }
               }
 
-              // Checks every server in the background so that the list shows only working ones.
               void scan() {
                   if (active) return;
                   List<String[]> all = new ArrayList<>();
@@ -2064,7 +1931,6 @@ jobs:
                   pool.shutdown();
               }
 
-              // Fast from here and high capacity.
               double score(String[] p) {
                   Long ms = alive.get(p[1]);
                   double capacity = 1;
@@ -2073,21 +1939,15 @@ jobs:
               }
 
               boolean dead(String[] p) { Long ms = alive.get(p[1]); return ms != null && ms < 0 && alive.values().stream().anyMatch(v -> v >= 0); }
-
-              double speed(String[] p) {
-                  Long ms = alive.get(p[1]);
-                  return ms == null || ms < 0 ? rank(p) / 1e9 : 1000.0 / (ms + 1);
-              }
+              double speed(String[] p) { Long ms = alive.get(p[1]); return ms == null || ms < 0 ? rank(p) / 1e9 : 1000.0 / (ms + 1); }
 
               void connect() {
-                          if (queue == null) { prepare(); return; }
+                  if (queue == null) { prepare(); return; }
                   try {
                       Intent i = VpnService.prepare(this);
                       if (i != null) { startActivityForResult(i, 2); return; }
                       String[] p = queue.get(attempt++ % queue.size());
-                      current = p[1];
-                      server = p[5];
-                      mapCode = p[6];
+                      current = p[1]; server = p[5]; mapCode = p[6];
                       String config = clean(new String(Base64.decode(p[p.length - 1], Base64.DEFAULT)));
                       config += "\nconnect-timeout 8\nconnect-retry-max 1\ndata-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC\ntls-cert-profile insecure\n";
                       if (!p[5].equals(prefs.getString("recent0", null)))
@@ -2096,12 +1956,11 @@ jobs:
                       wanted = true;
                       if (selected != null && !p[5].equals(selected)) {
                           Toast.makeText(this, tr("Country unavailable, using the fastest: ") + p[5], Toast.LENGTH_LONG).show();
-                          selected = null;
-                          cards();
+                          selected = null; cards();
                       }
                       connectedTo = prefs.getString("city:" + p[1], p[5]) + " \u2022 " + p[1];
                       paint(1, "Connecting...\n" + connectedTo);
-                      if (tries > 0) { shown = 0; target = 0; }  // a new server starts from zero
+                      if (tries > 0) { shown = 0; target = 0; }
                       target = Math.max(target, 35);
                       startEngine(config);
                       handler.removeCallbacks(failover);
@@ -2112,7 +1971,7 @@ jobs:
               protected void onDestroy() {
                   handler.removeCallbacks(failover);
                   handler.removeCallbacks(reload);
-                          handler.removeCallbacks(autoStart);
+                  handler.removeCallbacks(autoStart);
                   VpnStatus.removeStateListener(listener);
                   VpnStatus.removeByteCountListener(bytes);
                   unbindService(connection);
@@ -2120,8 +1979,7 @@ jobs:
                   super.onDestroy();
               }
           }
-          EOF
-          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
+          EOF          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > ics/main/key.jks; fi
           cat > patch.py <<'EOF'
           import re,os
           p='ics/main/build.gradle.kts'
