@@ -525,8 +525,9 @@ jobs:
 
           public class MainActivity extends Activity {
               IOpenVPNServiceInternal engine;
-              TextView status, location, dl, ul, total, sub, exitPlace, exitAddress;
-              ImageView flag, exitFlag;
+              TextView status, location, sub, timer, rates, brand;
+              String used = "0.0 MB", mapKey = "";
+              ImageView flag;
               View aura, sliderView, backdrop;
               Bitmap grid;
               String exitCountry = "", exitCity = "", exitIp = "", server = "";
@@ -592,7 +593,7 @@ jobs:
               };
 
               final VpnStatus.ByteCountListener bytes = (in, out, diffIn, diffOut) -> runOnUiThread(() -> {
-                  if (dl != null && state == 2) meters(diffIn / 1024.0 / OpenVPNManagement.mBytecountInterval,
+                  if (rates != null && state == 2) meters(diffIn / 1024.0 / OpenVPNManagement.mBytecountInterval,
                       diffOut / 1024.0 / OpenVPNManagement.mBytecountInterval, (in + out) / 1048576.0);
               });
 
@@ -949,7 +950,7 @@ jobs:
               void statistics() {
                   long sec = state == 2 ? (System.currentTimeMillis() - since) / 1000 : 0;
                   dialog("Statistics").setMessage(String.format(Locale.US, "%s: %02d:%02d:%02d\n\n%s",
-                      tr("Time connected"), sec / 3600, sec / 60 % 60, sec % 60, total.getText().toString().replace("\n", "  "))).show();
+                      tr("Time connected"), sec / 3600, sec / 60 % 60, sec % 60, tr("Total used") + " " + used)).show();
               }
 
               void showFavorites() {
@@ -980,6 +981,7 @@ jobs:
               protected void onCreate(Bundle s) {
                   super.onCreate(s);
                   prefs = getSharedPreferences("hiwa", MODE_PRIVATE);
+                  if (!prefs.contains("warp")) prefs.edit().putBoolean("warp", true).apply();   // WARP until the person picks another tab
                   getWindow().setStatusBarColor(0xFF090C12);
                   getWindow().setNavigationBarColor(0xFF090C12);
 
@@ -996,7 +998,7 @@ jobs:
                       protected void onDraw(Canvas c) {
                           Paint p = new Paint();
                           int alpha = state == 2 ? 0x26 : state == 1 ? 0x22 : 0x10;
-                          p.setShader(new RadialGradient(getWidth() / 2f, getHeight() * 0.65f, dp(320),
+                          p.setShader(new RadialGradient(getWidth() / 2f, getHeight() * 0.43f, dp(320),
                               (color & 0x00FFFFFF) | (alpha << 24), Color.TRANSPARENT, Shader.TileMode.CLAMP));
                           c.drawRect(0, 0, getWidth(), getHeight(), p);
                       }
@@ -1008,13 +1010,12 @@ jobs:
                   topOverlay.setPadding(dp(14), dp(8), dp(14), 0);
 
                   FrameLayout header = new FrameLayout(this);
-                  TextView title = new TextView(this);
-                  title.setText("Hiwa VPN");
-                  title.setTextSize(19);
-                  title.setTypeface(null, Typeface.BOLD);
-                  title.setTextColor(Color.WHITE);
-                  title.setGravity(Gravity.CENTER);
-                  header.addView(title, new FrameLayout.LayoutParams(-1, dp(42)));
+                  brand = new TextView(this);
+                  brand.setTextSize(19);
+                  brand.setTypeface(null, Typeface.BOLD);
+                  brand.setTextColor(Color.WHITE);
+                  brand.setGravity(Gravity.CENTER);
+                  header.addView(brand, new FrameLayout.LayoutParams(-1, dp(42)));
 
                   ImageView gear = new ImageView(this);
                   gear.setImageResource(R.drawable.ic_gear);
@@ -1030,48 +1031,56 @@ jobs:
                   LinearLayout place = new LinearLayout(this);
                   place.setGravity(Gravity.CENTER_VERTICAL);
                   place.setBackground(panel(20));
-                  place.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  place.setPadding(dp(12), dp(6), dp(14), dp(6));
                   flag = new ImageView(this);
-                  place.addView(flag, new LinearLayout.LayoutParams(dp(34), dp(34)));
-                  location = label(place, "", 14, 1);
-                  TextView arrow = label(place, rtl() ? "\u2039" : "\u203A", 24, 0);
+                  place.addView(flag, new LinearLayout.LayoutParams(dp(22), dp(22)));
+                  location = label(place, "", 13, 0);
+                  location.setSingleLine();
+                  location.setPaddingRelative(dp(8), 0, 0, 0);
+                  TextView arrow = label(place, rtl() ? "\u2039" : "\u203A", 18, 0);
                   arrow.setTextColor(0xFFC3CBDA);
                   arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
+                  arrow.setPaddingRelative(dp(8), 0, 0, 0);
                   place.setOnClickListener(v -> { if (warpMode()) chooseProtocol(); else pick(); });
-                  topOverlay.addView(place, box(-1, -2, 8, 0));
+                  LinearLayout.LayoutParams placeLp = box(-2, -2, 10, 0);
+                  placeLp.gravity = Gravity.CENTER_HORIZONTAL;
+                  topOverlay.addView(place, placeLp);
 
                   screen.addView(topOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
                   LinearLayout sheet = new LinearLayout(this);
                   sheet.setOrientation(LinearLayout.VERTICAL);
-                  sheet.setBackground(panel(26));
-                  sheet.setElevation(dp(12));
-                  sheet.setPadding(dp(16), dp(14), dp(16), dp(16));
 
-                  status = text(sheet, "", 20, Color.WHITE);
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setBackground(panel(18));
+                  card.setElevation(dp(8));
+                  card.setPadding(dp(16), dp(12), dp(16), dp(12));
+                  sheet.addView(card, box(-1, -2, 0, 0));
+
+                  LinearLayout first = new LinearLayout(this);
+                  first.setGravity(Gravity.CENTER_VERTICAL);
+                  card.addView(first, box(-1, -2, 0, 0));
+                  status = label(first, "", 16, 1);
+                  status.setGravity(Gravity.START);
                   status.setTypeface(null, Typeface.BOLD);
                   status.setSingleLine();
-                  sub = text(sheet, "", 12, 0xFF8A94A8);
+                  timer = label(first, "00:00:00", 18, 0);
+                  timer.setTypeface(null, Typeface.BOLD);
+                  timer.setFontFeatureSettings("tnum");
+
+                  LinearLayout second = new LinearLayout(this);
+                  second.setGravity(Gravity.CENTER_VERTICAL);
+                  card.addView(second, box(-1, -2, 4, 0));
+                  sub = label(second, "", 11, 1);
+                  sub.setGravity(Gravity.START);
+                  sub.setTextColor(0xFFA8B4C5);
                   sub.setSingleLine();
-
-                  LinearLayout top = new LinearLayout(this);
-                  top.setGravity(Gravity.CENTER_VERTICAL);
-                  sheet.addView(top, box(-1, -2, 10, 0));
-                  exitFlag = new ImageView(this);
-                  top.addView(exitFlag, new LinearLayout.LayoutParams(dp(36), dp(36)));
-                  exitPlace = label(top, "", 15, 1);
-                  exitPlace.setGravity(Gravity.START);
-                  exitPlace.setPaddingRelative(dp(10), 0, 0, 0);
-                  exitAddress = label(top, "", 12, 0);
-                  exitAddress.setGravity(Gravity.END);
-
-                  LinearLayout rates = new LinearLayout(this);
-                  sheet.addView(rates, box(-1, -2, 8, 0));
-                  dl = label(rates, "", 14, 1);
-                  ul = label(rates, "", 14, 1);
-                  icon(dl, R.drawable.ic_down, false);
-                  icon(ul, R.drawable.ic_up, false);
-                  total = text(sheet, "", 11, 0xFF8A94A8);
+                  sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                  rates = label(second, "", 11, 0);
+                  rates.setTextColor(0xFFA8B4C5);
+                  rates.setTextDirection(View.TEXT_DIRECTION_LTR);
+                  rates.setPaddingRelative(dp(8), 0, 0, 0);
                   meters(0, 0, 0);
 
                   sliderView = new View(this) {
@@ -1098,10 +1107,10 @@ jobs:
                       }
                       return false;
                   });
-                  sheet.addView(sliderView, box(-1, dp(58), 12, 0));
+                  sheet.addView(sliderView, box(-1, dp(60), 10, 0));
 
                   FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-                  sheetLp.setMargins(dp(12), 0, dp(12), dp(14));
+                  sheetLp.setMargins(dp(14), 0, dp(14), dp(16));
                   screen.addView(sheet, sheetLp);
 
                   status.addTextChangedListener(new android.text.TextWatcher() {
@@ -1140,42 +1149,55 @@ jobs:
 
               void drawSlider(Canvas c, int w, int h) {
                   Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  float r = h / 2f;
-                  int trackColor = state == 2 ? 0x3326E0A0 : state == 1 ? 0x33FFB84D : 0xFF1A2234;
-                  p.setColor(trackColor);
+                  float r = h / 2f, knobR = h / 2f - dp(5);
+                  float maxTravel = Math.max(0f, w - knobR * 2 - dp(10));
+                  float travel = state == 2 ? maxTravel : state == 1 ? maxTravel * 0.4f : dragX;
+                  float kx = dp(5) + travel;
+                  int accent = state == 2 ? 0xFF34D98B : state == 1 ? 0xFFF5A524 : 0xFF94A3B8;
+
+                  p.setColor(0xEE1E2A3B);
                   c.drawRoundRect(0, 0, w, h, r, r, p);
-
+                  if (travel > 0) {
+                      p.setColor(accent & 0x00FFFFFF | 0x3D000000);
+                      c.drawRoundRect(0, 0, kx + knobR * 2 + dp(5), h, r, r, p);
+                  }
                   p.setStyle(Paint.Style.STROKE);
-                  p.setStrokeWidth(dp(1.2f));
-                  p.setColor(color);
-                  c.drawRoundRect(0.6f, 0.6f, w - 0.6f, h - 0.6f, r, r, p);
+                  p.setStrokeWidth(dp(1.5f));
+                  p.setColor(accent & 0x00FFFFFF | 0xA6000000);
+                  c.drawRoundRect(dp(0.75f), dp(0.75f), w - dp(0.75f), h - dp(0.75f), r, r, p);
 
+                  // the words sit in the larger free side of the knob
+                  String txt = state == 2 ? tr("Connected \u2022 Tap to stop")
+                      : state == 1 ? (int) shown + "% \u2022 " + tr("Connecting")
+                      : tr("Slide to connect");
+                  float left = state == 2 ? dp(12) : kx + knobR * 2 + dp(8);
+                  float right = state == 2 ? kx - dp(8) : w - dp(12);
                   p.setStyle(Paint.Style.FILL);
-                  p.setColor(state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : Color.WHITE);
-                  p.setTextSize(dp(14));
+                  p.setColor(Color.WHITE);
                   p.setTypeface(Typeface.DEFAULT_BOLD);
+                  p.setTextSize(dp(14));
                   p.setTextAlign(Paint.Align.CENTER);
-                  String txt = state == 2 ? "Connected  •  Slide or tap to stop"
-                      : state == 1 ? "Connecting  " + (int) shown + "%"
-                      : "Slide to Connect";
-                  c.drawText(txt, w / 2f, h / 2f + dp(5), p);
+                  float wide = p.measureText(txt), room = Math.max(1, right - left);
+                  if (wide > room) p.setTextSize(dp(14) * room / wide);
+                  if (!dragging) c.drawText(txt, (left + right) / 2f, h / 2f + dp(5), p);
 
-                  float knobR = h / 2f - dp(4);
-                  float maxTravel = Math.max(0f, w - knobR * 2 - dp(8));
-                  float kx = dp(4) + (state == 2 ? maxTravel : dragX);
-                  p.setColor(state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : 0xFF26E0A0);
-                  c.drawCircle(kx + knobR, h / 2f, knobR, p);
+                  float cx = kx + knobR, cy = h / 2f;
+                  p.setColor(accent & 0x00FFFFFF | 0x33000000);
+                  c.drawCircle(cx, cy, knobR + dp(3), p);
+                  p.setColor(accent);
+                  c.drawCircle(cx, cy, knobR, p);
 
-                  p.setColor(0xFF04291B);
-                  p.setStrokeWidth(dp(2.5f));
+                  p.setColor(0xFF0B1220);
                   p.setStyle(Paint.Style.STROKE);
-                  float cy = h / 2f, cx = kx + knobR;
+                  p.setStrokeWidth(dp(2.5f));
+                  p.setStrokeCap(Paint.Cap.ROUND);
                   if (state == 2) {
-                      c.drawLine(cx - dp(5), cy, cx - dp(1), cy + dp(4), p);
-                      c.drawLine(cx - dp(1), cy + dp(4), cx + dp(6), cy - dp(5), p);
-                  } else {
-                      c.drawLine(cx - dp(4), cy - dp(5), cx + dp(4), cy, p);
-                      c.drawLine(cx + dp(4), cy, cx - dp(4), cy + dp(5), p);
+                      c.drawArc(cx - dp(9), cy - dp(8), cx + dp(9), cy + dp(10), -55, 290, false, p);
+                      c.drawLine(cx, cy - dp(11), cx, cy, p);
+                  } else for (int i = 0; i < 2; i++) {
+                      float x = cx - dp(6) + i * dp(8);
+                      c.drawLine(x - dp(2), cy - dp(6), x + dp(4), cy, p);
+                      c.drawLine(x + dp(4), cy, x - dp(2), cy + dp(6), p);
                   }
                   if (state == 1) {
                       shown += shown < target ? Math.min(1f, target - shown) : shown < 95 ? 0.04f : 0;
@@ -1225,34 +1247,34 @@ jobs:
               }
 
               void cards() {
-                  String code = selected != null ? prefs.getString("code:" + selected, "") : "";
-                  show(flag, code, R.drawable.ic_bolt);
-                  location.setText(two(selected != null ? selected : tr("Smart Location"), tr("Change location")));
-                  location.setGravity(Gravity.START);
-                  location.setPaddingRelative(dp(10), 0, 0, 0);
-                  boolean on = state == 2;
-                  show(exitFlag, on ? mapCode : "", R.drawable.ic_globe);
-                  exitPlace.setText(on ? two(exitCountry.isEmpty() ? server : exitCountry, exitCity)
-                      : two(tr("Your location"), tr(state == 1 ? "Securing tunnel..." : "Not protected")));
-                  exitAddress.setText(two("IP", on ? (exitIp.isEmpty() ? current : exitIp) : "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022"));
-                  if (warpMode()) {
-                      show(flag, "", R.drawable.ic_bolt);
-                      location.setText(psiphon() ? two("Psiphon", tr("Exit country") + ": " + getSharedPreferences("warp", MODE_PRIVATE).getString("exit", "").replaceAll("^$", tr("Automatic")))
-                          : two(warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)], tr("WARP protocol")));
-                  }
+                  boolean on = state == 2, warp = warpMode();
+                  String code = on ? mapCode : selected != null ? prefs.getString("code:" + selected, "") : "";
+                  show(flag, warp && !on ? "" : code, warp ? R.drawable.ic_bolt : R.drawable.ic_globe);
+                  String name;
+                  if (on) name = !exitCountry.isEmpty() ? exitCountry : server;
+                  else if (warp) name = psiphon() ? "Psiphon" : "WARP \u2022 " + warpModes[getSharedPreferences("warp", MODE_PRIVATE).getInt("protocol", 0)];
+                  else name = selected != null ? selected : tr("Smart Location");
+                  Long ms = on && !warp ? alive.get(current) : null;
+                  android.text.SpannableString pill = new android.text.SpannableString(ms != null && ms >= 0 ? name + "  \u2022 " + ms + " ms" : name);
+                  pill.setSpan(new android.text.style.ForegroundColorSpan(0xFF34D98B), name.length(), pill.length(), 0);
+                  location.setText(pill);
+                  if (on) {
+                      status.setText(exitCountry.isEmpty() ? tr("Connected") : tr("Connected") + " \u2022 " + exitCountry);
+                      String ip = exitIp.isEmpty() ? current : exitIp;
+                      sub.setText(ip.isEmpty() ? "" : "IP: " + ip);
+                  } else if (state == 0) sub.setText(tr("IP: Not protected"));
               }
 
-              void meters(double down, double up, double used) {
-                  dl.setText(two(String.format(Locale.US, "%.1f MB/s", down / 1024), tr("Download")));
-                  ul.setText(two(String.format(Locale.US, "%.1f MB/s", up / 1024), tr("Upload")));
-                  total.setText(String.format(Locale.US, "%s  %.1f MB", tr("Total used"), used));
+              void meters(double down, double up, double total) {
+                  rates.setText(String.format(Locale.US, "\u2193 %.1f  \u2191 %.1f MB/s", down / 1024, up / 1024));
+                  used = String.format(Locale.US, "%.1f MB", total);
               }
 
               final Runnable clock = new Runnable() {
                   public void run() {
                       if (state != 2) return;
                       long sec = (System.currentTimeMillis() - since) / 1000;
-                      sub.setText(String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60));
+                      timer.setText(String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60));
                       handler.postDelayed(this, 1000);
                   }
               };
@@ -1267,14 +1289,18 @@ jobs:
                       prefs.edit().putLong("since", since).apply();
                   }
                   if (state != 2) { meters(0, 0, 0); exitCountry = exitCity = exitIp = ""; destX = destY = 0; }
-                  int next = state == 2 ? 0xFF26E0A0 : state == 1 ? 0xFFFFB84D : 0xFF5E74A0;
+                  int next = state == 2 ? 0xFF34D98B : state == 1 ? 0xFFF5A524 : 0xFF94A3B8;
+                  android.text.SpannableString mark = new android.text.SpannableString("\u25CF  Hiwa VPN");
+                  mark.setSpan(new android.text.style.ForegroundColorSpan(next), 0, 1, 0);
+                  brand.setText(mark);
+                  if (state != 2) timer.setText("00:00:00");
                   android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofArgb(color, next);
-                  fade.addUpdateListener(v -> { color = (int) v.getAnimatedValue(); sliderView.invalidate(); aura.invalidate(); });
+                  fade.addUpdateListener(v -> { color = (int) v.getAnimatedValue(); sliderView.invalidate(); aura.invalidate(); backdrop.invalidate(); });
                   fade.setDuration(400).start();
                   status.setTextColor(state == 0 ? Color.WHITE : next);
                   boolean failed = message.startsWith("Error: ") || message.startsWith("No server responded");
                   sub.setText(tr(state == 0 ? "Slide to connect" : "Testing the fastest server"));
-                  status.setText(failed ? "Connection failed" : message);
+                  status.setText(failed ? "Connection failed" : message.equals("Not connected") ? "Ready to Connect" : message);
                   handler.removeCallbacks(clock);
                   if (state == 2) handler.post(clock);
                   cards();
@@ -1285,55 +1311,61 @@ jobs:
 
               void drawWorld(Canvas c, int width, int height) {
                   if (shapes == null) loadWorld();
-                  float step = dp(3.9f);
-                  float mapWidth = Math.min(width - dp(16), (height - dp(16)) * 3600f / 1430f);
-                  if (mapWidth <= step * 10) return;
-                  float scale = mapWidth / 3600f, left = (width - mapWidth) / 2, topY = (height - 1430 * scale) / 2;
-                  int cols = (int) (mapWidth / step), rows = (int) (1430 * scale / step);
-                  if (grid == null || grid.getWidth() != cols || grid.getHeight() != rows) {
-                      grid = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888);
-                      Canvas g = new Canvas(grid);
-                      g.scale(cols / 3600f, rows / 1430f);
-                      Paint fill = new Paint();
-                      for (int i = 0; i < shapes.size(); i++) {
-                          fill.setColor(0xFF000000 | (i + 1));
-                          g.drawPath(shapes.get(i), fill);
-                      }
-                  }
-                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  for (int y = 0; y < rows; y++)
-                      for (int x = 0; x < cols; x++) {
-                          int pixel = grid.getPixel(x, y), i = (pixel & 0xFFFFFF) - 1;
-                          if ((pixel >>> 24) != 255 || i < 0 || i >= codes.size()) continue;
-                          p.setColor(state == 2 && codes.get(i).equals(mapCode) ? color : 0xFF2A3345);
-                          c.drawCircle(left + (x + 0.5f) * step, topY + (y + 0.5f) * step, step * 0.3f, p);
-                      }
-                  if (state == 0) return;
+                  if (width <= 0 || height <= 0) return;
+                  float homeX = prefs.getFloat("homeX", 2314), homeY = prefs.getFloat("homeY", 500);
+                  String code = !mapCode.isEmpty() ? mapCode : prefs.getString("map", "");
                   float toX = destX, toY = destY;
-                  RectF land = mainland.get(mapCode);
-                  if (toX == 0 && land != null) { toX = land.centerX(); toY = land.centerY(); }
-                  if (toX == 0) return;
-                  float x1 = left + prefs.getFloat("homeX", 2290) * scale, y1 = topY + prefs.getFloat("homeY", 500) * scale;
-                  float x2 = left + toX * scale, y2 = topY + toY * scale;
-                  Path arc = new Path();
-                  arc.moveTo(x1, y1);
-                  arc.quadTo((x1 + x2) / 2, Math.min(y1, y2) - dp(34), x2, y2);
-                  android.graphics.PathMeasure measure = new android.graphics.PathMeasure(arc, false);
-                  float part = state == 2 ? 1 : shown / 100f;
-                  Path drawn = new Path();
-                  measure.getSegment(0, measure.getLength() * part, drawn, true);
-                  p.setStyle(Paint.Style.STROKE);
-                  p.setStrokeWidth(dp(2));
-                  p.setColor(color);
-                  c.drawPath(drawn, p);
-                  float[] end = new float[2];
-                  measure.getPosTan(measure.getLength() * part, end, null);
-                  p.setStyle(Paint.Style.FILL);
-                  for (float[] point : new float[][]{{x1, y1}, end}) {
-                      p.setColor(color & 0x00FFFFFF | 0x44000000);
-                      c.drawCircle(point[0], point[1], dp(9), p);
-                      p.setColor(Color.WHITE);
-                      c.drawCircle(point[0], point[1], dp(4), p);
+                  RectF spot = mainland.get(code);
+                  if (toX == 0 && spot != null) { toX = spot.centerX(); toY = spot.centerY(); }
+
+                  // Americas to Asia, widened when either end of the route falls outside
+                  float from = Math.min(500, Math.min(homeX, toX > 0 ? toX : homeX) - 120);
+                  float to = Math.max(2600, Math.max(homeX, toX) + 120);
+                  float sx = width / (to - from), sy = sx * 1.3f, top = height * 0.43f - 600 * sy;
+                  int tint = state == 2 ? 0xFF24604C : state == 1 ? 0xFF5B4A32 : 0xFF33425A;
+                  String key = width + "," + height + "," + from + "," + to + "," + tint;
+                  if (!key.equals(mapKey)) {
+                      mapKey = key;
+                      grid = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                      Canvas g = new Canvas(grid);
+                      Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                      fill.setColor(0x0AFFFFFF);
+                      for (int x = dp(54); x < width; x += dp(72)) g.drawRect(x, 0, x + 2, height, fill);
+                      for (int y = dp(60); y < height; y += dp(100)) g.drawRect(0, y, width, y + 2, fill);
+                      fill.setColor(tint);
+                      Matrix place = new Matrix();
+                      place.setScale(sx, sy);
+                      place.postTranslate(-from * sx, top);
+                      Path moved = new Path();
+                      for (Path shape : shapes) { shape.transform(place, moved); g.drawPath(moved, fill); }
+                  }
+                  c.drawBitmap(grid, 0, 0, null);
+
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  float x1 = (homeX - from) * sx, y1 = top + homeY * sy;
+                  float x2 = (toX - from) * sx, y2 = top + toY * sy;
+                  if (state != 0 && toX > 0) {
+                      Path arc = new Path();
+                      arc.moveTo(x1, y1);
+                      arc.quadTo((x1 + x2) / 2, Math.min(y1, y2) - dp(100), x2, y2);
+                      p.setStyle(Paint.Style.STROKE);
+                      p.setStrokeCap(Paint.Cap.ROUND);
+                      p.setColor(color);
+                      if (state == 1) p.setPathEffect(new DashPathEffect(new float[]{dp(8), dp(8)}, (SystemClock.uptimeMillis() / 25) % dp(16)));
+                      p.setStrokeWidth(dp(2.5f));
+                      p.setShadowLayer(dp(6), 0, 0, color);
+                      c.drawPath(arc, p);
+                      p.clearShadowLayer();
+                      p.setPathEffect(null);
+                      p.setStyle(Paint.Style.FILL);
+                  }
+                  for (float[] point : toX > 0 ? new float[][]{{x1, y1}, {x2, y2}} : new float[][]{{x1, y1}}) {
+                      if (state != 0) {
+                          p.setColor(color & 0x00FFFFFF | 0x40000000);
+                          c.drawCircle(point[0], point[1], dp(13), p);
+                      }
+                      p.setColor(color);
+                      c.drawCircle(point[0], point[1], dp(5.5f), p);
                   }
               }
 
@@ -1376,8 +1408,8 @@ jobs:
                   LinearLayout.LayoutParams lp = box(dp(300), dp(36), 6, 0);
                   lp.gravity = Gravity.CENTER_HORIZONTAL;
                   page.addView(bar, lp);
-                  tabOpen = label(bar, "OpenVPN", 13, 1);
                   tabWarp = label(bar, "WARP", 13, 1);
+                  tabOpen = label(bar, "OpenVPN", 13, 1);
                   tabPsi = label(bar, "Psiphon", 13, 1);
                   for (TextView t : new TextView[]{tabOpen, tabWarp, tabPsi}) t.getLayoutParams().height = -1;
                   tabOpen.setOnClickListener(v -> chooseTab(0));
@@ -1542,6 +1574,8 @@ jobs:
                   {"Open settings", "باز کردن تنظیمات", "کردنەوەی ڕێکخستن"}, {"Time connected", "مدت اتصال", "ماوەی پەیوەستبوون"},
                   {"Turn on Always-on VPN and Block connections without VPN for Hiwa VPN.", "برای Hiwa VPN گزینه‌های Always-on و مسدودسازی بدون VPN را روشن کنید.", "بۆ Hiwa VPN هەردوو Always-on و بلۆککردن بەبێ VPN چالاک بکە."},
                   {"Hold a server in the country list to add it.", "برای افزودن، روی سرور در فهرست کشورها انگشت را نگه دارید.", "بۆ زیادکردن، پەنجە لەسەر سێرڤەرەکە ڕابگرە."},
+                  {"Ready to Connect", "آماده اتصال", "ئامادەی پەیوەستبوون"}, {"IP: Not protected", "IP: محافظت‌نشده", "IP: پارێزراو نییە"},
+                  {"Connected \u2022 Tap to stop", "متصل \u2022 برای قطع لمس کنید", "پەیوەستە \u2022 بۆ پچڕاندن دەست لێبدە"}, {"Connecting", "در حال اتصال", "پەیوەست دەبێت"},
                   {"Not connected", "وصل نیست", "پەیوەست نییە"}, {"Connected", "وصل شد", "پەیوەست بوو"},
                   {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."}, {"Testing servers...", "در حال تست سرورها...", "تاقیکردنەوەی سێرڤەرەکان..."},
                   {"Trying next server...", "امتحان سرور بعدی...", "سێرڤەری داهاتوو..."}, {"Loading servers...", "دریافت سرورها...", "هێنانی سێرڤەرەکان..."},
@@ -1685,7 +1719,7 @@ jobs:
                               View item = entry(cities, favorites().contains(p[1]) ? "\u2605" : "\u25CF", e.getKey(), ping + "  \u2022  " + p[1], bars(p), 28);
                               item.setOnClickListener(v -> {
                                   choose(name);
-                                  location.setText(name + "\n" + e.getKey());
+                                  location.setText(name);
                                   screen.dismiss();
                                   start(p[1]);
                               });

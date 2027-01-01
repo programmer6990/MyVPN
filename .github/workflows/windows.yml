@@ -110,7 +110,10 @@ jobs:
               Form picker;
               ContextMenuStrip menu;
               int lang;
-              readonly List<KeyValuePair<PointF, string>> dots = new List<KeyValuePair<PointF, string>>();
+              readonly List<System.Drawing.Drawing2D.GraphicsPath> world = new List<System.Drawing.Drawing2D.GraphicsPath>();
+              readonly Dictionary<string, RectangleF> mainland = new Dictionary<string, RectangleF>();
+              Bitmap landImage;
+              string landKey = "", ping = "";
               static readonly Color Amber = Color.FromArgb(255, 184, 77), Green = Color.FromArgb(38, 224, 160),
                   Slate = Color.FromArgb(94, 116, 160), Grey = Color.FromArgb(138, 148, 168);
 
@@ -121,8 +124,8 @@ jobs:
                   float dpi;
                   using (var screen = Graphics.FromHwnd(IntPtr.Zero)) dpi = screen.DpiX / 96f;
                   // a compact window, drawn at the real resolution of the screen
-                  zoom = Math.Min(dpi * 0.95f, (Screen.PrimaryScreen.WorkingArea.Height - 60) / 500f);
-                  ClientSize = new Size((int)(760 * zoom), (int)(500 * zoom));
+                  zoom = Math.Min(dpi * 0.95f, (Screen.PrimaryScreen.WorkingArea.Height - 60) / 660f);
+                  ClientSize = new Size((int)(360 * zoom), (int)(660 * zoom));
                   StartPosition = FormStartPosition.CenterScreen;
                   tree.BackColor = Card; tree.ForeColor = Color.White; tree.BorderStyle = BorderStyle.None;
                   tree.HideSelection = false; tree.Font = new Font("Segoe UI", 11);
@@ -139,7 +142,7 @@ jobs:
                       else
                       {
                           shown = 0; target = 0;
-                          if (++ticks % 16 == 0) Invalidate();
+                          if (++ticks % 16 == 0 && State() == 2) Invalidate();
                       }
                   };
                   animation.Start();
@@ -399,7 +402,7 @@ jobs:
               void LoadEngineChoice()
               {
                   RestoreProxy();
-                  warp = File.Exists(EngineFile) && File.ReadAllText(EngineFile) == "warp";
+                  warp = !File.Exists(EngineFile) || File.ReadAllText(EngineFile) == "warp";   // WARP until another tab is picked
                   if (File.Exists(ProtocolFile)) int.TryParse(File.ReadAllText(ProtocolFile), out warpProtocol);
                   warpProtocol = Math.Max(0, Math.Min(WarpNames.Length - 1, warpProtocol));
               }
@@ -531,7 +534,7 @@ jobs:
                           warpState = 2;
                           since = DateTime.Now;
                           mapCode = "";
-                          serverName = "WARP";
+                          serverName = "WARP"; ping = "";
                           status.Text = "Connected";
                           Invalidate();
                           FindExit(run);
@@ -678,29 +681,82 @@ jobs:
                   off = PointF.Empty;
                   DrawMain(g);
                   if (view == 0) return;
-                  // settings and locations open as a drawer at the side
-                  using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, 760, 500);
-                  Tap(new RectangleF(0, 0, 760, 500), () => Show(0));
-                  off = new PointF(400, 0);
-                  g.TranslateTransform(off.X, 0);
+                  // settings and locations open as a sheet from the bottom
+                  using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, 360, 660);
+                  Tap(new RectangleF(0, 0, 360, 660), () => Show(0));
+                  off = new PointF(0, 160);
+                  g.TranslateTransform(0, off.Y);
+                  g.SetClip(new RectangleF(0, 0, 360, 500));
                   Tap(new RectangleF(0, 0, 360, 500), () => { });
                   if (view == 2) DrawLocations(g); else DrawSheet(g);
               }
 
+              void DrawMap(Graphics g, int state, Color accent)
+              {
+                  float toX = state == 2 ? destX : 0, toY = state == 2 ? destY : 0;
+                  RectangleF spot;
+                  if (toX == 0 && mainland.TryGetValue(mapCode ?? "", out spot)) { toX = spot.X + spot.Width / 2; toY = spot.Y + spot.Height / 2; }
+                  // Americas to Asia, widened when either end of the route falls outside
+                  float from = Math.Min(500, Math.Min(homeX, toX > 0 ? toX : homeX) - 120);
+                  float to = Math.Max(2600, Math.Max(homeX, toX) + 120);
+                  float sx = 360 / (to - from), sy = sx * 1.3f, top = 300 - 600 * sy;
+                  Color tint = state == 2 ? Color.FromArgb(36, 96, 76) : state == 1 ? Color.FromArgb(91, 74, 50) : Color.FromArgb(51, 66, 90);
+                  string key = from + "," + to + "," + state;
+                  if (key != landKey)
+                  {
+                      landKey = key;
+                      if (landImage != null) landImage.Dispose();
+                      landImage = new Bitmap((int)(360 * zoom), (int)(660 * zoom));
+                      using (var m = Graphics.FromImage(landImage))
+                      using (var brush = new SolidBrush(tint))
+                      using (var line = new Pen(Color.FromArgb(10, Color.White)))
+                      {
+                          m.ScaleTransform(zoom, zoom);
+                          for (int x = 54; x < 360; x += 72) m.DrawLine(line, x, 0, x, 660);
+                          for (int y = 60; y < 660; y += 100) m.DrawLine(line, 0, y, 360, y);
+                          m.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                          m.TranslateTransform(-from * sx, top);
+                          m.ScaleTransform(sx, sy);
+                          foreach (var path in world) m.FillPath(brush, path);
+                      }
+                  }
+                  g.DrawImage(landImage, new RectangleF(0, 0, 360, 660));
+
+                  var start = new PointF((homeX - from) * sx, top + homeY * sy);
+                  var end = new PointF((toX - from) * sx, top + toY * sy);
+                  if (state != 0 && toX > 0)
+                  {
+                      var control = new PointF((start.X + end.X) / 2, Math.Min(start.Y, end.Y) - 100);
+                      var line = Enumerable.Range(0, 61).Select(i => i / 60f).Select(t => new PointF(
+                          (1 - t) * (1 - t) * start.X + 2 * (1 - t) * t * control.X + t * t * end.X,
+                          (1 - t) * (1 - t) * start.Y + 2 * (1 - t) * t * control.Y + t * t * end.Y)).ToArray();
+                      using (var glow = new Pen(Color.FromArgb(50, accent), 8)) g.DrawLines(glow, line);
+                      using (var pen = new Pen(accent, 2.5f))
+                      {
+                          if (state == 1) { pen.DashPattern = new[] { 3f, 2.5f }; pen.DashOffset = -(Environment.TickCount / 70 % 55) / 10f; }
+                          g.DrawLines(pen, line);
+                      }
+                  }
+                  foreach (var point in toX > 0 ? new[] { start, end } : new[] { start })
+                  {
+                      if (state != 0) Disc(g, point.X, point.Y, 13, Color.FromArgb(64, accent));
+                      Disc(g, point.X, point.Y, 5.5f, accent);
+                  }
+              }
+
               void DrawMain(Graphics g)
               {
-                  if (dots.Count == 0) LoadDots();
+                  if (world.Count == 0) LoadWorld();
                   int state = State();
                   bool on = state == 2, busy = state == 1;
-                  Color accent = on ? Green : busy ? Amber : Slate;
-                  Glow(g, new RectangleF(-50, -70, 440, 500), accent, on ? 85 : busy ? 70 : 50);
-                  var left = g.Save();
-                  off = new PointF(-10, 0);
-                  g.TranslateTransform(off.X, 0);
+                  Color accent = on ? Color.FromArgb(52, 217, 139) : busy ? Color.FromArgb(245, 165, 36) : Color.FromArgb(148, 163, 184);
+                  DrawMap(g, state, accent);
+                  Glow(g, new RectangleF(-60, 60, 480, 500), accent, on ? 60 : busy ? 55 : 30);
 
-                  Write(g, "Hiwa VPN", 180, 30, 19, Color.White, true);
-                  var gear = Box(310, 12, 36, 36);
-                  Panel(g, gear, Color.FromArgb(24, Color.White), Color.FromArgb(10, Color.White));
+                  Write(g, "Hiwa VPN", 188, 30, 19, Color.White, true);
+                  Disc(g, 132, 31, 5, accent);
+                  var gear = Box(312, 12, 36, 36);
+                  Panel(g, gear, Color.FromArgb(30, 42, 59), Color.FromArgb(24, 33, 48));
                   using (var pen = new Pen(Color.FromArgb(230, 235, 244), 2))
                   {
                       float l = gear.X + 9, r = gear.X + 27;
@@ -709,114 +765,92 @@ jobs:
                       Disc(g, l + 4, 35, 3, BackColor); g.DrawEllipse(pen, l + 1, 32, 6, 6);
                   }
                   Tap(gear, () => { sheetWarp = warp; Show(1); });
-                  HomeTabs(g, 30, 54, 300);
+                  HomeTabs(g, 30, 56, 300);
 
-                  const float cy = 184;
-                  var track = new RectangleF(50, cy - 36, 260, 72);
-                  if (on) Glow(g, new RectangleF(70, cy - 70, 220, 140), Green, 110);
-                  using (var path = Round(track, 36))
-                  using (var fill = new SolidBrush(Color.FromArgb(24, 31, 49)))
-                  using (var edge = new Pen(Color.FromArgb(90, accent), 1.5f))
+                  // country pill
+                  string name = on ? (exitCountry.Length > 0 ? exitCountry : serverName)
+                      : warp ? (Option("psiphon", "") == "on" ? "Psiphon" : "WARP • " + WarpNames[warpProtocol])
+                      : choice == null ? T("Smart Location") : choice[0][5];
+                  string delay = on && !warp && ping.Length > 0 && ping.All(char.IsDigit) ? "• " + ping + " ms" : "";
+                  float nameWidth, delayWidth = 0;
+                  using (var font = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel))
+                  {
+                      nameWidth = Math.Min(200, g.MeasureString(name, font).Width);
+                      if (delay.Length > 0) delayWidth = g.MeasureString(delay, font).Width;
+                  }
+                  float wide = nameWidth + delayWidth + 66, x0 = 180 - wide / 2;
+                  var pill = new RectangleF(x0, 100, wide, 36);
+                  using (var path = Round(pill, 18))
+                  using (var fill = new SolidBrush(Color.FromArgb(238, 27, 39, 56)))
+                  using (var edge = new Pen(Color.FromArgb(28, Color.White)))
                   { g.FillPath(fill, path); g.DrawPath(edge, path); }
-                  float knob = on ? 274 : busy ? 86 + 188 * Math.Min(shown, 100) / 100f : 86;
-                  Write(g, T(on ? "Disconnect" : busy ? (int)shown + "%" : "Tap to connect"), on ? 150 : 210, cy, 16, Grey, true);
-                  Disc(g, knob, cy, 30, on || busy ? accent : Green);
-                  using (var pen = new Pen(Color.FromArgb(4, 41, 27), 3.5f))
-                  {
-                      pen.StartCap = pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
-                      g.DrawArc(pen, knob - 11, cy - 10, 22, 22, -55, 290);
-                      g.DrawLine(pen, knob, cy - 15, knob, cy - 1);
-                  }
-                  Tap(track, Toggle);
-                  string message = status.Text.Split(new[] { '\n' })[0];
-                  Write(g, T(on ? "Connected" : busy ? "Connecting" : "Not connected"), 180, 286, 23, state == 0 ? Color.White : accent, true);
-                  Write(g, on ? (DateTime.Now - since).ToString(@"hh\:mm\:ss")
-                      : busy ? (warp ? warpNote : T("Testing the fastest server"))
-                      : warp ? (warpNote.Length > 0 ? warpNote : T("Tap the button to connect"))
-                      : message == "Not connected" || message.Length == 0 ? T("Tap the button to connect") : T(message), 180, 311, 13, Grey);
-
-                  g.Restore(left);
-                  off = PointF.Empty;
-                  using (var pen = new Pen(Color.FromArgb(18, Color.White))) g.DrawLine(pen, 340, 24, 340, 476);
-                  var move = g.Save();
-                  g.TranslateTransform(550 - 180 * 1.2f, 24 - 312 * 1.2f);
-                  g.ScaleTransform(1.2f, 1.2f);
-                  foreach (var dot in dots)
-                      Disc(g, dot.Key.X, dot.Key.Y, 1.15f, on && dot.Value == mapCode ? Green : Color.FromArgb(42, 51, 69));
-                  if (state != 0)
-                  {
-                      float k = 336f / 3600;
-                      var from = new PointF(12 + homeX * k, 312 + homeY * k);
-                      var land = dots.Where(d => d.Value == mapCode).Select(d => d.Key).ToList();
-                      float toX = 0, toY = 0;
-                      if (destX > 0 && on) { toX = 12 + destX * k; toY = 312 + destY * k; }
-                      else if (land.Count > 0) { toX = land.Average(p => p.X); toY = land.Average(p => p.Y); }
-                      if (toX > 0)
-                      {
-                          var control = new PointF((from.X + toX) / 2, Math.Min(from.Y, toY) - 34);
-                          float part = on ? 1 : shown / 100f;
-                          var line = Enumerable.Range(0, 41).Select(i => i / 40f * part).Select(t => new PointF(
-                              (1 - t) * (1 - t) * from.X + 2 * (1 - t) * t * control.X + t * t * toX,
-                              (1 - t) * (1 - t) * from.Y + 2 * (1 - t) * t * control.Y + t * t * toY)).ToArray();
-                          using (var pen = new Pen(accent, 1.8f)) g.DrawLines(pen, line);
-                          foreach (var point in new[] { from, line[40] })
-                          { Disc(g, point.X, point.Y, 9, Color.FromArgb(60, accent)); Disc(g, point.X, point.Y, 4, Color.White); }
-                      }
-                  }
-                  g.Restore(move);
-                  var details = g.Save();
-                  g.TranslateTransform(550 - 180 * 1.2f, 262 - 482 * 1.2f);
-                  g.ScaleTransform(1.2f, 1.2f);
-
-                  Panel(g, new RectangleF(16, 482, 328, 178), Color.FromArgb(23, 29, 42), Color.FromArgb(16, 21, 31));
-                  if (!on || !Flag(g, mapCode, X(52) - 20, 496, 40)) Disc(g, X(52), 516, 20, Color.FromArgb(16, Color.White));
-                  Text2(g, on ? (exitCountry.Length > 0 ? exitCountry : serverName) : T("Your location"), 82, 507, 16, Color.White, true, -1);
-                  Text2(g, on ? exitCity : T(busy ? "Securing tunnel..." : "Not protected"), 82, 527, 12, Grey, false, -1);
-                  Text2(g, "IP", 330, 506, 9, Grey, true, 1);
-                  Text2(g, on ? exitIp : "•••.•••.•••", 330, 526, 13, Color.White, true, 1);
-                  using (var pen = new Pen(Color.FromArgb(20, Color.White))) g.DrawLine(pen, 32, 554, 328, 554);
-                  for (int n = 0; n < 2; n++)
-                  {
-                      float x = n == 0 ? 32 : 190, cx = X(x + 16);
-                      Disc(g, cx, 600, 16, Color.FromArgb(34, accent));
-                      using (var pen = new Pen(accent, 2))
-                      {
-                          float tip = n == 1 ? 592 : 608, back = n == 1 ? 599 : 601;
-                          g.DrawLine(pen, cx, 592, cx, 608);
-                          g.DrawLines(pen, new[] { new PointF(cx - 6, back), new PointF(cx, tip), new PointF(cx + 6, back) });
-                      }
-                      Text2(g, string.Format("{0:0.0} MB/s", n == 0 ? down : up), x + 40, 592, 17, Color.White, true, -1);
-                      Text2(g, T(n == 0 ? "Download" : "Upload"), x + 40, 613, 11, Grey, false, -1);
-                  }
-                  Write(g, string.Format("{0}  {1:0.0} MB", T("Total used"), used), 180, 642, 11, Grey);
-
-                  g.Restore(details);
-                  off = new PointF(-10, -262);
-                  g.TranslateTransform(off.X, off.Y);
-                  var card = new RectangleF(16, 678, 328, 76);
-                  Panel(g, card, Color.FromArgb(35, 43, 61), Color.FromArgb(26, 33, 48));
-                  if (warp || choice == null) Bolt(g, X(52), 716);
-                  else if (!Flag(g, choice[0][6], X(52) - 20, 696, 40)) Disc(g, X(52), 716, 20, Color.FromArgb(16, Color.White));
-                  Text2(g, warp ? WarpNames[warpProtocol] : choice == null ? T("Smart Location") : choice[0][5], 84, 706, 15, Color.White, true, -1);
-                  Text2(g, warp ? T("WARP protocol") : T("Change location"), 84, 726, 11, Grey, false, -1);
-                  Chevron(g, 322, 716, false);
-                  Tap(card, () =>
+                  string code = on ? mapCode : !warp && choice != null ? choice[0][6] : "";
+                  if (!Flag(g, code, x0 + 10, 107, 22)) Disc(g, x0 + 21, 118, 7, Green);
+                  Write(g, name, x0 + 38, 118, 13, Color.White, false, -1);
+                  if (delay.Length > 0) Write(g, delay, x0 + 40 + nameWidth, 118, 13, accent, false, -1);
+                  Write(g, "›", pill.Right - 14, 117, 18, Grey);
+                  Tap(pill, () =>
                   {
                       if (!warp) { search = ""; expanded = null; Show(2); }
                       else { sheetWarp = true; Show(1); PickProtocol(); }
                   });
-                  g.TranslateTransform(-off.X, -off.Y);
-                  off = PointF.Empty;
+
+                  // status card
+                  var card = new RectangleF(16, 496, 328, 72);
+                  Panel(g, card, Color.FromArgb(30, 42, 59), Color.FromArgb(26, 36, 52));
+                  string message = status.Text.Split(new[] { '\n' })[0];
+                  string title = on ? T("Connected") : busy ? T("Connecting") : T("Ready to Connect");
+                  if (on && exitCountry.Length > 0) title += " • " + exitCountry;
+                  string detail = on ? "IP: " + exitIp
+                      : busy ? (warp ? warpNote : T("Testing the fastest server"))
+                      : warp && warpNote.Length > 0 ? warpNote
+                      : !warp && message.Length > 0 && message != "Not connected" ? T(message)
+                      : T("IP: Not protected");
+                  Text2(g, title, 30, 519, 15, Color.White, true, -1);
+                  Text2(g, on ? (DateTime.Now - since).ToString(@"hh\:mm\:ss") : "00:00:00", 330, 519, 17, Color.White, true, 1);
+                  var clip = g.Save();
+                  g.SetClip(Box(20, 536, 168, 22), System.Drawing.Drawing2D.CombineMode.Intersect);
+                  Text2(g, detail, 30, 547, 11, Grey, false, -1);
+                  g.Restore(clip);
+                  Text2(g, string.Format("↓ {0:0.0}  ↑ {1:0.0} MB/s", on ? down : 0, on ? up : 0), 330, 547, 11, Grey, false, 1);
+
+                  // slide button
+                  var track = new RectangleF(16, 580, 328, 60);
+                  float knob = on ? 314 : busy ? 148 : 46;
+                  using (var path = Round(track, 29.5f))
+                  {
+                      using (var fill = new SolidBrush(Color.FromArgb(30, 42, 59))) g.FillPath(fill, path);
+                      if (on || busy)
+                      {
+                          var part = g.Save();
+                          g.SetClip(path);
+                          using (var tintBrush = new SolidBrush(Color.FromArgb(60, accent))) g.FillRectangle(tintBrush, 16, 580, on ? 328 : knob + 9, 60);
+                          g.Restore(part);
+                      }
+                      using (var edge = new Pen(Color.FromArgb(166, accent), 1.5f)) g.DrawPath(edge, path);
+                  }
+                  string words = on ? T("Connected • Tap to stop") : busy ? (int)shown + "% • " + T("Connecting") : T("Tap to connect");
+                  Write(g, words, on ? 152 : busy ? 256 : 206, 610, 13, Color.White, true);
+                  Disc(g, knob, 610, 28, Color.FromArgb(50, accent));
+                  Disc(g, knob, 610, 25, accent);
+                  using (var pen = new Pen(Color.FromArgb(11, 18, 32), 2.6f))
+                  {
+                      pen.StartCap = pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                      if (on) { g.DrawArc(pen, knob - 9, 602, 18, 18, -55, 290); g.DrawLine(pen, knob, 599, knob, 610); }
+                      else foreach (float x in new[] { knob - 7, knob + 1 })
+                          g.DrawLines(pen, new[] { new PointF(x, 604), new PointF(x + 6, 610), new PointF(x, 616) });
+                  }
+                  Tap(track, Toggle);
               }
 
               void HomeTabs(Graphics g, float x, float y, float width)
               {
-                  int on = !warp ? 0 : Option("psiphon", "") == "on" ? 2 : 1;
+                  int on = !warp ? 1 : Option("psiphon", "") == "on" ? 2 : 0;
                   float part = width / 3;
                   Panel(g, new RectangleF(x, y, width, 34), Color.FromArgb(29, 37, 58), Color.FromArgb(18, 24, 40));
                   using (var path = Round(new RectangleF(x + part * on + 3, y + 3, part - 6, 28), 14))
                   using (var fill = new SolidBrush(Green)) g.FillPath(fill, path);
-                  var names = new[] { "OpenVPN", "WARP", "Psiphon" };
+                  var names = new[] { "WARP", "OpenVPN", "Psiphon" };
                   for (int i = 0; i < 3; i++)
                   {
                       int tab = i;
@@ -825,7 +859,7 @@ jobs:
                       {
                           if (State() != 0) { MessageBox.Show(T("Disconnect first"), "Hiwa VPN"); return; }
                           SetOption("psiphon", tab == 2 ? "on" : "");
-                          ChooseEngine(tab > 0);
+                          ChooseEngine(tab != 1);
                           Invalidate();
                       });
                   }
@@ -1171,44 +1205,25 @@ jobs:
                           new PointF(x - 4, y + 13), new PointF(x + 9, y - 3), new PointF(x + 1, y - 3) });
               }
 
-              void LoadDots()
+              void LoadWorld()
               {
-                  const float mapWidth = 336, step = 3.9f;
-                  int cols = (int)(mapWidth / step), rows = (int)(1420 * mapWidth / 3600 / step);
-                  var codes = new List<string>();
-                  using (var mask = new Bitmap(cols, rows))
-                  {
-                      using (var g = Graphics.FromImage(mask))
-                      using (var reader = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("world.txt")))
+                  using (var reader = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("world.txt")))
+                      for (string line; (line = reader.ReadLine()) != null; )
                       {
-                          g.ScaleTransform(mapWidth / 3600 / step, mapWidth / 3600 / step);
-                          for (string line; (line = reader.ReadLine()) != null; )
+                          string code = line.Substring(0, 2);
+                          var path = new System.Drawing.Drawing2D.GraphicsPath(System.Drawing.Drawing2D.FillMode.Winding);
+                          foreach (var part in line.Substring(3).Split(new[] { ';' }))
                           {
-                              codes.Add(line.Substring(0, 2));
-                              using (var path = new System.Drawing.Drawing2D.GraphicsPath())
-                              using (var brush = new SolidBrush(Color.FromArgb(255, 0, codes.Count / 256, codes.Count % 256)))
-                              {
-                                  foreach (var part in line.Substring(3).Split(new[] { ';' }))
-                                      path.AddPolygon(part.Split(new[] { ' ' }).Select(point => point.Split(new[] { ',' }))
-                                          .Select(xy => new PointF(int.Parse(xy[0]), int.Parse(xy[1]))).ToArray());
-                                  g.FillPath(brush, path);
-                              }
+                              var points = part.Split(new[] { ' ' }).Select(point => point.Split(new[] { ',' }))
+                                  .Select(xy => new PointF(int.Parse(xy[0]), int.Parse(xy[1]))).ToArray();
+                              path.AddPolygon(points);
+                              var box = RectangleF.FromLTRB(points.Min(q => q.X), points.Min(q => q.Y), points.Max(q => q.X), points.Max(q => q.Y));
+                              RectangleF old;
+                              if (!mainland.TryGetValue(code, out old) || box.Width * box.Height > old.Width * old.Height) mainland[code] = box;
                           }
+                          world.Add(path);
                       }
-                      for (int y = 0; y < rows; y++)
-                          for (int x = 0; x < cols; x++)
-                          {
-                              var pixel = mask.GetPixel(x, y);
-                              int index = pixel.G * 256 + pixel.B - 1;
-                              if (pixel.A == 255 && index >= 0 && index < codes.Count)
-                                  dots.Add(new KeyValuePair<PointF, string>(new PointF(12 + (x + .5f) * step, 312 + (y + .5f) * step), codes[index]));
-                          }
-                  }
               }
-
-
-
-
 
               void Toggle()
               {
@@ -1509,6 +1524,10 @@ jobs:
                   new[] {"Upload", "آپلود", "بارکردن"},
                   new[] {"Total used", "مصرف کل", "کۆی بەکارهێنان"},
                   new[] {"Smart Location", "مکان هوشمند", "شوێنی زیرەک"},
+                  new[] {"Ready to Connect", "آماده اتصال", "ئامادەی پەیوەستبوون"},
+                  new[] {"IP: Not protected", "IP: محافظت‌نشده", "IP: پارێزراو نییە"},
+                  new[] {"Connected • Tap to stop", "متصل • برای قطع کلیک کنید", "پەیوەستە • بۆ پچڕاندن کلیک بکە"},
+                  new[] {"Tap to connect", "برای اتصال کلیک کنید", "بۆ پەیوەستبوون کلیک بکە"},
                   new[] {"Not connected", "وصل نیست", "پەیوەست نییە"},
                   new[] {"Connected", "وصل شد", "پەیوەست بوو"},
                   new[] {"Connecting...", "در حال اتصال...", "پەیوەست دەبێت..."},
@@ -1720,7 +1739,7 @@ jobs:
                   Remember(p[5]);
                   since = DateTime.Now;
                   mapCode = p[6];
-                  serverName = p[5]; exitIp = p[1]; exitCountry = exitCity = ""; destX = destY = 0;
+                  serverName = p[5]; ping = p[3]; exitIp = p[1]; exitCountry = exitCity = ""; destX = destY = 0;
                   try { File.WriteAllText(LastFile, p[1]); } catch (Exception) { }
                   power.Text = "DISCONNECT"; power.BackColor = Teal;
                   status.Text = "Connected\n" + p[5] + " - " + p[1];
